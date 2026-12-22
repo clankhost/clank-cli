@@ -19,10 +19,17 @@ type Reader struct {
 	closer  io.Closer
 }
 
+const (
+	initialScannerBufSize = 64 * 1024
+	maxScannerTokenSize   = 4 * 1024 * 1024 // 4 MiB
+)
+
 // NewReader creates an SSE reader from a response body.
 func NewReader(body io.ReadCloser) *Reader {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, initialScannerBufSize), maxScannerTokenSize)
 	return &Reader{
-		scanner: bufio.NewScanner(body),
+		scanner: scanner,
 		closer:  body,
 	}
 }

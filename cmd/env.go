@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -78,6 +79,7 @@ func upsertServiceEnvVars(client *api.Client, serviceID string, vars []api.EnvVa
 
 	var created, updated int
 	var lastResult *api.EnvVar
+	var errs []error
 	for _, v := range vars {
 		if varID, exists := existingByKey[v.Key]; exists {
 			result, err := api.UpdateEnvVar(client, varID, api.EnvVarUpdateRequest{
@@ -86,6 +88,7 @@ func upsertServiceEnvVars(client *api.Client, serviceID string, vars []api.EnvVa
 			})
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error updating %s: %v\n", v.Key, err)
+				errs = append(errs, fmt.Errorf("updating %s: %w", v.Key, err))
 				continue
 			}
 			updated++
@@ -94,11 +97,18 @@ func upsertServiceEnvVars(client *api.Client, serviceID string, vars []api.EnvVa
 			result, err := api.CreateEnvVar(client, serviceID, v)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error creating %s: %v\n", v.Key, err)
+				errs = append(errs, fmt.Errorf("creating %s: %w", v.Key, err))
 				continue
+			}
+			if result != nil && result.ID != "" {
+				existingByKey[v.Key] = result.ID
 			}
 			created++
 			lastResult = result
 		}
+	}
+	if len(errs) > 0 {
+		return created, updated, lastResult, errors.Join(errs...)
 	}
 	return created, updated, lastResult, nil
 }

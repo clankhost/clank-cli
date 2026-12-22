@@ -1,11 +1,15 @@
 package cmd
 
 import (
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/clankhost/clank-cli/internal/api"
+	"github.com/clankhost/clank-cli/internal/output"
 )
 
 func TestParseEnvFile(t *testing.T) {
@@ -104,5 +108,129 @@ func TestParseEnvFile_NotFound(t *testing.T) {
 	_, err := parseEnvFile("/nonexistent/.env")
 	if err == nil {
 		t.Fatal("expected error for missing file")
+	}
+}
+
+func TestUpsertServiceEnvVars_DuplicateKeysCreateThenUpdate(t *testing.T) {
+	const serviceID = "svc-dup-1"
+	var creates, updates int
+	var lastPatchedID, lastPatchedVal string
+
+	setupTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/services/"+serviceID+"/env-vars":
+			_ = json.NewEncoder(w).Encode([]api.EnvVar{})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/services/"+serviceID+"/env-vars":
+			creates++
+			var req api.EnvVarCreateRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(api.EnvVar{
+				ID:    "created-id-1",
+				Key:   req.Key,
+				Value: req.Value,
+			})
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/services/env-vars/"):
+			updates++
+			lastPatchedID = strings.TrimPrefix(r.URL.Path, "/api/services/env-vars/")
+			var req api.EnvVarUpdateRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.Value != nil {
+				lastPatchedVal = *req.Value
+			}
+			_ = json.NewEncoder(w).Encode(api.EnvVar{
+				ID:    lastPatchedID,
+				Key:   "FOO",
+				Value: lastPatchedVal,
+			})
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	created, updated, last, err := upsertServiceEnvVars(newClient(), serviceID, []api.EnvVarCreateRequest{
+		{Key: "FOO", Value: "from-file"},
+		{Key: "FOO", Value: "from-cli"},
+	})
+	if err != nil {
+		t.Fatalf("upsertServiceEnvVars() unexpected error: %v", err)
+	}
+	if created != 1 || updated != 1 {
+		t.Errorf("got created=%d updated=%d, want created=1 updated=1", created, updated)
+	}
+	if creates != 1 || updates != 1 {
+		t.Errorf("HTTP calls: creates=%d updates=%d, want 1 and 1", creates, updates)
+	}
+	if lastPatchedID != "created-id-1" || lastPatchedVal != "from-cli" {
+		t.Errorf("patched id=%q val=%q, want created-id-1 / from-cli", lastPatchedID, lastPatchedVal)
+	}
+	if last == nil || last.Value != "from-cli" {
+		t.Errorf("lastResult = %+v, want Value=from-cli", last)
+	}
+}
+
+func TestUpsertServiceEnvVars_PropagatesWriteErrors(t *testing.T) {
+	const projectID = "proj-err-1"
+	const svcOK = "svc-ok-1"
+	const svcFail = "svc-fail-1"
+
+	setupTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/projects":
+			_ = json.NewEncoder(w).Encode([]api.Project{{ID: projectID, Name: "ErrProj", Slug: "err-proj"}})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/services/"+projectID+"/services":
+			_ = json.NewEncoder(w).Encode([]api.Service{
+				{ID: svcOK, ProjectID: projectID, Name: "ok-svc"},
+				{ID: svcFail, ProjectID: projectID, Name: "fail-svc"},
+			})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/env-vars"):
+			_ = json.NewEncoder(w).Encode([]api.EnvVar{})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/services/"+svcOK+"/env-vars":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(api.EnvVar{ID: "v-ok", Key: "A", Value: "1"})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/services/"+svcFail+"/env-vars":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"detail":"db write failed"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	// Direct call must return non-nil error.
+	_, _, _, err := upsertServiceEnvVars(newClient(), svcFail, []api.EnvVarCreateRequest{
+		{Key: "A", Value: "1"},
+	})
+	if err == nil {
+		t.Fatal("expected upsertServiceEnvVars to return error on failed write")
+	}
+
+	// --project batch must not count the failed service as updated and must exit with error.
+	resetFlags(envSetCmd.Flags())
+	output.Format = "json"
+	if err := envSetCmd.Flags().Set("project", "err-proj"); err != nil {
+		t.Fatal(err)
+	}
+
+	out, runErr := captureStdout(t, func() error {
+		return envSetCmd.RunE(envSetCmd, []string{"A=1"})
+	})
+	if runErr == nil {
+		t.Fatal("expected env set --project to return error when a service fails")
+	}
+
+	var summary struct {
+		ServicesUpdated int                   `json:"services_updated"`
+		ServicesTotal   int                   `json:"services_total"`
+		Results         []serviceEnvSetResult `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(out), &summary); err != nil {
+		t.Fatalf("invalid JSON output: %v\nstdout=%q", err, out)
+	}
+	if summary.ServicesUpdated != 1 || summary.ServicesTotal != 2 {
+		t.Errorf("got services_updated=%d total=%d, want 1/2", summary.ServicesUpdated, summary.ServicesTotal)
+	}
+	if len(summary.Results) != 2 || summary.Results[1].Error == "" {
+		t.Errorf("expected error recorded on second service result, got %+v", summary.Results)
 	}
 }

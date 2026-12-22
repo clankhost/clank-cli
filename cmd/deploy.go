@@ -204,7 +204,7 @@ func streamDeployEvents(ctx context.Context, client *api.Client, deploymentID st
 		}
 		fmt.Fprintf(os.Stderr, "Failed to stream events: %v\n", err)
 		// Fall back to polling.
-		return pollFinalStatus(client, deploymentID)
+		return pollFinalStatus(ctx, client, deploymentID)
 	}
 
 	stopClose := context.AfterFunc(ctx, func() {
@@ -223,13 +223,13 @@ func streamDeployEvents(ctx context.Context, client *api.Client, deploymentID st
 		evt, err := reader.Next()
 		if err == io.EOF {
 			// Stream ended — check final status.
-			return pollFinalStatus(client, deploymentID)
+			return pollFinalStatus(ctx, client, deploymentID)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return 0
 			}
-			return pollFinalStatus(client, deploymentID)
+			return pollFinalStatus(ctx, client, deploymentID)
 		}
 
 		if evt.Type == "deployment_event" {
@@ -272,22 +272,72 @@ func splitLast(s, sep string) []string {
 	return []string{s}
 }
 
-// pollFinalStatus checks the deployment status when SSE stream is unavailable.
-func pollFinalStatus(client *api.Client, deploymentID string) int {
-	dep, err := api.GetDeployment(client, deploymentID)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Could not check deployment status: %v\n", err)
-		return 1
-	}
+// Polling parameters for pollFinalStatus (overridable in tests).
+var (
+	pollFinalInitialInterval = 1 * time.Second
+	pollFinalMaxInterval     = 5 * time.Second
+	pollFinalTimeout         = 10 * time.Minute
+	pollFinalMaxErrors       = 5
+)
 
-	fmt.Printf("Final status: %s\n", output.StatusColor(dep.Status))
-	if dep.Status == "active" {
-		return 0
+// pollFinalStatus polls deployment status until a terminal state is reached,
+// the context is cancelled, or the timeout / error budget is exhausted.
+func pollFinalStatus(ctx context.Context, client *api.Client, deploymentID string) int {
+	deadline := time.NewTimer(pollFinalTimeout)
+	defer deadline.Stop()
+
+	interval := pollFinalInitialInterval
+	lastStatus := ""
+	consecutiveErrors := 0
+
+	for {
+		if ctx.Err() != nil {
+			return 0
+		}
+
+		dep, err := api.GetDeployment(client, deploymentID)
+		if err != nil {
+			consecutiveErrors++
+			if consecutiveErrors >= pollFinalMaxErrors {
+				fmt.Fprintf(os.Stderr, "Could not check deployment status: %v\n", err)
+				return 1
+			}
+		} else {
+			consecutiveErrors = 0
+			if api.IsTerminalStatus(dep.Status) {
+				fmt.Printf("Final status: %s\n", output.StatusColor(dep.Status))
+				if dep.Status == "active" {
+					return 0
+				}
+				if dep.ErrorMessage != nil {
+					fmt.Fprintf(os.Stderr, "Error: %s\n", *dep.ErrorMessage)
+				}
+				return 1
+			}
+			if dep.Status != lastStatus {
+				fmt.Printf("Waiting for deployment... (%s)\n", output.StatusColor(dep.Status))
+				lastStatus = dep.Status
+			}
+		}
+
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return 0
+		case <-deadline.C:
+			timer.Stop()
+			fmt.Fprintf(os.Stderr, "Timed out waiting for deployment %s to finish.\n", deploymentID)
+			return 1
+		case <-timer.C:
+			if interval < pollFinalMaxInterval {
+				interval *= 2
+				if interval > pollFinalMaxInterval {
+					interval = pollFinalMaxInterval
+				}
+			}
+		}
 	}
-	if dep.ErrorMessage != nil {
-		fmt.Fprintf(os.Stderr, "Error: %s\n", *dep.ErrorMessage)
-	}
-	return 1
 }
 
 // waitPollInterval is the polling cadence for --wait (overridable in tests).
