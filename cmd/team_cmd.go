@@ -201,7 +201,7 @@ var teamMemberInviteCmd = &cobra.Command{
 		fmt.Println()
 		fmt.Printf("  %s\n", invite.InviteURL)
 		fmt.Println()
-		fmt.Printf("Expires: %s\n", output.TimeSince(invite.ExpiresAt))
+		fmt.Printf("Expires: %s\n", output.TimeUntil(invite.ExpiresAt))
 		return nil
 	},
 }

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -14,6 +15,9 @@ import (
 
 // fleetPollInterval is the polling cadence for `clank fleet deploy --wait` (overridable in tests).
 var fleetPollInterval = 3 * time.Second
+
+// fleetMaxConsecutiveErrors is the max consecutive transient polling failures before aborting.
+var fleetMaxConsecutiveErrors = 5
 
 var fleetCmd = &cobra.Command{
 	Use:   "fleet",
@@ -60,6 +64,10 @@ func runFleetDeploy(cmd *cobra.Command, args []string) error {
 	haltOnFailure, _ := cmd.Flags().GetBool("halt-on-failure")
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	wait, _ := cmd.Flags().GetBool("wait")
+	timeoutSec, _ := cmd.Flags().GetInt("timeout")
+	if timeoutSec <= 0 {
+		timeoutSec = 600
+	}
 
 	var serviceIDs []string
 	if strings.TrimSpace(servicesFlag) != "" {
@@ -97,7 +105,7 @@ func runFleetDeploy(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	finalResp, err := waitForFleetDeploy(client, projectID, *resp.FleetDeployID, output.IsJSON())
+	finalResp, err := waitForFleetDeploy(client, projectID, *resp.FleetDeployID, time.Duration(timeoutSec)*time.Second, output.IsJSON())
 	if finalResp == nil {
 		finalResp = resp
 	}
@@ -156,7 +164,22 @@ func runFleetCancel(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func waitForFleetDeploy(client *api.Client, projectID, fleetDeployID string, quiet bool) (*api.FleetDeployResponse, error) {
+func isPermanentFleetPollError(err error) bool {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.StatusCode {
+		case 401, 403, 404:
+			return true
+		}
+	}
+	return false
+}
+
+func waitForFleetDeploy(client *api.Client, projectID, fleetDeployID string, timeout time.Duration, quiet bool) (*api.FleetDeployResponse, error) {
+	if timeout <= 0 {
+		timeout = 10 * time.Minute
+	}
+
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt)
 	defer signal.Stop(sigCh)
@@ -164,17 +187,29 @@ func waitForFleetDeploy(client *api.Client, projectID, fleetDeployID string, qui
 	ticker := time.NewTicker(fleetPollInterval)
 	defer ticker.Stop()
 
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+
 	var latest *api.FleetDeployResponse
 	lastLine := ""
+	consecutiveErrors := 0
 
 	poll := func() (*api.FleetDeployResponse, bool, error) {
 		state, err := api.GetFleetDeploy(client, projectID, fleetDeployID)
 		if err != nil {
+			if isPermanentFleetPollError(err) {
+				return latest, true, err
+			}
+			consecutiveErrors++
 			if !quiet {
 				fmt.Fprintf(os.Stderr, "Error checking fleet deploy status: %v\n", err)
 			}
+			if consecutiveErrors >= fleetMaxConsecutiveErrors {
+				return latest, true, fmt.Errorf("polling fleet deploy failed after %d consecutive errors: %w", consecutiveErrors, err)
+			}
 			return latest, false, nil
 		}
+		consecutiveErrors = 0
 		latest = state
 
 		if !quiet {
@@ -204,6 +239,8 @@ func waitForFleetDeploy(client *api.Client, projectID, fleetDeployID string, qui
 				fmt.Println("\nInterrupted. Fleet deploy continues in background.")
 			}
 			return latest, nil
+		case <-deadline.C:
+			return latest, fmt.Errorf("timed out after %s waiting for fleet deploy %s", timeout, fleetDeployID)
 		case <-ticker.C:
 			if state, done, err := poll(); done || err != nil {
 				return state, err
@@ -259,6 +296,7 @@ func init() {
 	fleetDeployCmd.Flags().Bool("halt-on-failure", true, "halt rollout if any deployment fails")
 	fleetDeployCmd.Flags().Bool("dry-run", false, "preview the rollout plan without creating deployments")
 	fleetDeployCmd.Flags().Bool("wait", false, "poll until the fleet deploy reaches a terminal state")
+	fleetDeployCmd.Flags().Int("timeout", 600, "max seconds to wait with --wait")
 
 	fleetCmd.AddCommand(fleetDeployCmd)
 	fleetCmd.AddCommand(fleetStatusCmd)

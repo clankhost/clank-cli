@@ -101,7 +101,7 @@ var serversAddCmd = &cobra.Command{
 			fmt.Printf("  %s\n", token.ManualEnrollCommand)
 			fmt.Println()
 		}
-		fmt.Printf("Token expires: %s\n", output.TimeSince(token.ExpiresAt))
+		fmt.Printf("Token expires: %s\n", output.TimeUntil(token.ExpiresAt))
 		fmt.Println("This token is shown once and cannot be retrieved again.")
 		return nil
 	},

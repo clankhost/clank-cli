@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/clankhost/clank-cli/internal/api"
 	"github.com/clankhost/clank-cli/internal/output"
@@ -226,7 +227,7 @@ func checkCapacity(client *api.Client, serverID, serviceID string, req api.Updat
 	}
 
 	if totalCPU > float64(serverCPU) || totalMem > serverMemMB {
-		fmt.Printf("Warning: Server will be oversubscribed — total CPU: %.2g/%d cores, total memory: %d/%d MB\n",
+		fmt.Fprintf(os.Stderr, "Warning: Server will be oversubscribed — total CPU: %.2g/%d cores, total memory: %d/%d MB\n",
 			totalCPU, serverCPU, totalMem, serverMemMB)
 	}
 

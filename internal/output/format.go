@@ -52,31 +52,45 @@ func StatusColor(status string) string {
 	}
 }
 
-// TimeSince parses an ISO timestamp and returns a human-readable relative time.
-func TimeSince(iso string) string {
-	if iso == "" {
-		return "-"
-	}
-
-	// Try common ISO formats.
-	var t time.Time
-	var err error
+func parseISOTime(iso string) (time.Time, bool) {
 	for _, layout := range []string{
 		time.RFC3339Nano,
 		time.RFC3339,
 		"2006-01-02T15:04:05",
 		"2006-01-02T15:04:05.000000",
 	} {
-		t, err = time.Parse(layout, iso)
-		if err == nil {
-			break
+		if t, err := time.Parse(layout, iso); err == nil {
+			return t, true
 		}
 	}
-	if err != nil {
+	return time.Time{}, false
+}
+
+// TimeSince parses an ISO timestamp and returns a human-readable relative time.
+// Future timestamps (>= 1m ahead) render as "in <duration>" instead of "just now".
+func TimeSince(iso string) string {
+	if iso == "" {
+		return "-"
+	}
+
+	t, ok := parseISOTime(iso)
+	if !ok {
 		return iso
 	}
 
 	d := time.Since(t)
+	if d <= -time.Minute {
+		until := -d
+		switch {
+		case until < time.Hour:
+			return fmt.Sprintf("in %dm", int(until.Minutes()))
+		case until < 24*time.Hour:
+			return fmt.Sprintf("in %dh", int(until.Hours()))
+		default:
+			return fmt.Sprintf("in %dd", int(until.Hours()/24))
+		}
+	}
+
 	switch {
 	case d < time.Minute:
 		return "just now"
@@ -86,6 +100,33 @@ func TimeSince(iso string) string {
 		return fmt.Sprintf("%dh ago", int(d.Hours()))
 	default:
 		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+	}
+}
+
+// TimeUntil parses an ISO expiration timestamp and returns a human-readable
+// countdown (e.g. "in 15m", "in 2h", "in 7d", or "expired").
+func TimeUntil(iso string) string {
+	if iso == "" {
+		return "-"
+	}
+
+	t, ok := parseISOTime(iso)
+	if !ok {
+		return iso
+	}
+
+	d := time.Until(t)
+	switch {
+	case d <= 0:
+		return "expired"
+	case d < time.Minute:
+		return "in <1m"
+	case d < time.Hour:
+		return fmt.Sprintf("in %dm", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("in %dh", int(d.Hours()))
+	default:
+		return fmt.Sprintf("in %dd", int(d.Hours()/24))
 	}
 }
 

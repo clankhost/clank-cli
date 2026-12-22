@@ -147,6 +147,8 @@ var deploymentsPushCmd = &cobra.Command{
 	},
 }
 
+var pushPollInterval = 2 * time.Second
+
 func runPush(deploymentID string, noFollow bool) error {
 	client := newClient()
 
@@ -159,7 +161,9 @@ func runPush(deploymentID string, noFollow bool) error {
 		return output.JSON(resp)
 	}
 
-	fmt.Printf("Pushing to %s...\n", resp.TargetImage)
+	if !output.IsJSON() {
+		fmt.Printf("Pushing to %s...\n", resp.TargetImage)
+	}
 
 	if noFollow {
 		return nil
@@ -167,7 +171,7 @@ func runPush(deploymentID string, noFollow bool) error {
 
 	// Poll until artifact_scope flips to "registry" or timeout
 	for i := 0; i < 60; i++ { // 2s * 60 = 2 min timeout
-		time.Sleep(2 * time.Second)
+		time.Sleep(pushPollInterval)
 		d, err := api.GetDeployment(client, deploymentID)
 		if err != nil {
 			return fmt.Errorf("polling failed: %w", err)

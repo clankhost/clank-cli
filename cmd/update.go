@@ -170,22 +170,12 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("reading checksums: %w", err)
 	}
 
-	expectedHash := ""
-	for _, line := range strings.Split(string(checksumBody), "\n") {
-		if strings.Contains(line, archiveName) {
-			parts := strings.Fields(line)
-			if len(parts) >= 1 {
-				expectedHash = strings.TrimPrefix(parts[0], "*")
-			}
-			break
-		}
+	expectedHash, err := parseChecksumForArchive(checksumBody, archiveName)
+	if err != nil {
+		return err
 	}
 
-	if expectedHash == "" {
-		return fmt.Errorf("archive not found in checksums.txt")
-	}
-
-	if actualHash != expectedHash {
+	if !strings.EqualFold(actualHash, expectedHash) {
 		return fmt.Errorf("checksum mismatch: expected %s, got %s", expectedHash, actualHash)
 	}
 	fmt.Println("OK")
@@ -212,9 +202,9 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("resolving binary path: %w", err)
 	}
 
-	// Write new binary to temp file next to current binary
-	newPath := exePath + ".new"
-	if err := os.WriteFile(newPath, binaryData, 0755); err != nil {
+	// Write new binary to a safely created temp file next to current binary
+	newPath, err := writeTempBinary(filepath.Dir(exePath), binaryData)
+	if err != nil {
 		return fmt.Errorf("writing new binary: %w", err)
 	}
 
@@ -229,6 +219,7 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 		if err := os.Rename(newPath, exePath); err != nil {
 			// Try to restore
 			os.Rename(oldPath, exePath)
+			os.Remove(newPath)
 			return fmt.Errorf("replacing binary: %w", err)
 		}
 		os.Remove(oldPath) // best effort cleanup
@@ -242,6 +233,64 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 	fmt.Println("done")
 	fmt.Printf("Updated to v%s\n", latest)
 	return nil
+}
+
+// parseChecksumForArchive finds the exact SHA-256 checksum entry for archiveName
+// in a sha256sum-formatted checksums file ("<hex>  <filename>" or "<hex> *<filename>").
+func parseChecksumForArchive(checksumBody []byte, archiveName string) (string, error) {
+	for _, line := range strings.Split(string(checksumBody), "\n") {
+		parts := strings.Fields(line)
+		if len(parts) != 2 {
+			continue
+		}
+		name := strings.TrimPrefix(parts[1], "*")
+		if name != archiveName && filepath.Base(name) != archiveName {
+			continue
+		}
+		hash := parts[0]
+		if len(hash) != 64 {
+			return "", fmt.Errorf("invalid checksum format for %s", archiveName)
+		}
+		if _, err := hex.DecodeString(hash); err != nil {
+			return "", fmt.Errorf("invalid checksum hex for %s: %w", archiveName, err)
+		}
+		return strings.ToLower(hash), nil
+	}
+	return "", fmt.Errorf("archive %s not found in checksums.txt", archiveName)
+}
+
+// writeTempBinary writes binaryData to a newly created unique temp file in dir
+// with executable permissions, avoiding predictable paths and symlink following.
+func writeTempBinary(dir string, binaryData []byte) (string, error) {
+	tmpFile, err := os.CreateTemp(dir, ".clank-update-*")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmpFile.Write(binaryData); err != nil {
+		_ = tmpFile.Close()
+		return "", err
+	}
+	if err := tmpFile.Chmod(0755); err != nil {
+		_ = tmpFile.Close()
+		return "", err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		return "", err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return "", err
+	}
+	cleanup = false
+	return tmpPath, nil
 }
 
 func extractFromTarGz(archivePath, targetName string) ([]byte, error) {

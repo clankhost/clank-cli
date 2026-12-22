@@ -38,6 +38,7 @@ func setupFleetTestServer(t *testing.T, handler http.Handler) {
 		_ = fleetDeployCmd.Flags().Set("halt-on-failure", "true")
 		_ = fleetDeployCmd.Flags().Set("dry-run", "false")
 		_ = fleetDeployCmd.Flags().Set("wait", "false")
+		_ = fleetDeployCmd.Flags().Set("timeout", "600")
 	})
 }
 
@@ -199,5 +200,73 @@ func TestFleetDeployWaitHaltedReturnsError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "halted") {
 		t.Errorf("expected error to mention halted, got: %v", err)
+	}
+}
+
+func TestFleetDeployWaitTimeout(t *testing.T) {
+	const projectID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	fleetID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
+
+	setupFleetTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(api.FleetDeployResponse{
+			FleetDeployID: &fleetID,
+			ProjectID:     projectID,
+			ImageTag:      "ghcr.io/org/app:slow",
+			Status:        "running",
+			TotalBatches:  1,
+			TotalServices: 1,
+		})
+	}))
+
+	client := newClient()
+	_, err := waitForFleetDeploy(client, projectID, fleetID, 50*time.Millisecond, true)
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("expected timeout error, got: %v", err)
+	}
+}
+
+func TestFleetDeployWaitPermanentErrorAbortsImmediately(t *testing.T) {
+	const projectID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	fleetID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
+
+	var polls atomic.Int32
+	setupFleetTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		polls.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]string{"detail": "fleet deploy not found"})
+	}))
+
+	client := newClient()
+	_, err := waitForFleetDeploy(client, projectID, fleetID, 2*time.Second, true)
+	if err == nil {
+		t.Fatal("expected error on 404")
+	}
+	if polls.Load() != 1 {
+		t.Errorf("expected immediate abort on 404 (1 poll), got %d polls", polls.Load())
+	}
+}
+
+func TestFleetDeployWaitConsecutiveErrorsAbort(t *testing.T) {
+	const projectID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	fleetID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
+
+	prevMax := fleetMaxConsecutiveErrors
+	fleetMaxConsecutiveErrors = 3
+	t.Cleanup(func() { fleetMaxConsecutiveErrors = prevMax })
+
+	var polls atomic.Int32
+	setupFleetTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		polls.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("bad gateway"))
+	}))
+
+	client := newClient()
+	_, err := waitForFleetDeploy(client, projectID, fleetID, 2*time.Second, true)
+	if err == nil || !strings.Contains(err.Error(), "3 consecutive errors") {
+		t.Fatalf("expected consecutive error failure, got: %v", err)
+	}
+	if polls.Load() != 3 {
+		t.Errorf("expected 3 polls before aborting, got %d", polls.Load())
 	}
 }

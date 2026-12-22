@@ -77,12 +77,18 @@ func ConfigPath() (string, error) {
 	return filepath.Join(dir, "config.yaml"), nil
 }
 
-// Load reads config from disk (or defaults). If overridePath is non-empty,
-// it is used instead of the default location.
+// Load reads config from disk (or defaults) and applies environment overrides.
+// If overridePath is non-empty, it is used instead of the default location.
 func Load(overridePath string) (*Config, error) {
+	return load(overridePath, true)
+}
+
+func load(overridePath string, bindEnv bool) (*Config, error) {
 	v := viper.New()
 	v.SetDefault("base_url", DefaultBaseURL)
-	_ = v.BindEnv("base_url", "CLANK_URL")
+	if bindEnv {
+		_ = v.BindEnv("base_url", "CLANK_URL")
+	}
 	v.SetDefault("token", "")
 	v.SetDefault("team_id", "")
 
@@ -191,10 +197,10 @@ func SaveTo(targetPath string, cfg *Config) error {
 	return nil
 }
 
-// SaveToken is a convenience method: load config, update token, save.
+// SaveToken is a convenience method: load persisted config, update token, save.
 func SaveToken(token string) error {
 	path := getConfigPathOverride()
-	cfg, err := Load(path)
+	cfg, err := load(path, false)
 	if err != nil {
 		return err
 	}
@@ -202,10 +208,10 @@ func SaveToken(token string) error {
 	return SaveTo(path, cfg)
 }
 
-// SaveBaseURL is a convenience method: load config, update base_url, save.
+// SaveBaseURL is a convenience method: load persisted config, update base_url, save.
 func SaveBaseURL(baseURL string) error {
 	path := getConfigPathOverride()
-	cfg, err := Load(path)
+	cfg, err := load(path, false)
 	if err != nil {
 		return err
 	}
@@ -213,10 +219,10 @@ func SaveBaseURL(baseURL string) error {
 	return SaveTo(path, cfg)
 }
 
-// SaveTeamID is a convenience method: load config, update team_id, save.
+// SaveTeamID is a convenience method: load persisted config, update team_id, save.
 func SaveTeamID(teamID string) error {
 	path := getConfigPathOverride()
-	cfg, err := Load(path)
+	cfg, err := load(path, false)
 	if err != nil {
 		return err
 	}

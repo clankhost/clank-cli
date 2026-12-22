@@ -124,3 +124,42 @@ func TestFilePermissions(t *testing.T) {
 		t.Errorf("expected permissions 0600, got %04o", perm)
 	}
 }
+
+func TestSaveTokenAndTeamIDDoNotPersistEnvURL(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+
+	if err := SaveTo(cfgPath, &Config{
+		BaseURL: "https://prod.clank.host",
+		Token:   "initial-token",
+		TeamID:  "team-1",
+	}); err != nil {
+		t.Fatalf("SaveTo failed: %v", err)
+	}
+
+	SetConfigPath(cfgPath)
+	t.Cleanup(func() { SetConfigPath("") })
+
+	// Set a temporary CLANK_URL override in the environment.
+	t.Setenv("CLANK_URL", "http://localhost:8000")
+
+	if err := SaveToken("new-token"); err != nil {
+		t.Fatalf("SaveToken failed: %v", err)
+	}
+	if err := SaveTeamID("team-2"); err != nil {
+		t.Fatalf("SaveTeamID failed: %v", err)
+	}
+
+	// Unset CLANK_URL and verify config.yaml kept the original persisted BaseURL.
+	t.Setenv("CLANK_URL", "")
+	loaded, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if loaded.BaseURL != "https://prod.clank.host" {
+		t.Errorf("BaseURL was corrupted by CLANK_URL env override: got %q, want %q", loaded.BaseURL, "https://prod.clank.host")
+	}
+	if loaded.Token != "new-token" || loaded.TeamID != "team-2" {
+		t.Errorf("unexpected token/team: %+v", loaded)
+	}
+}
