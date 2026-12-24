@@ -4,8 +4,12 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"crypto/ecdsa"
 	"crypto/sha256"
+	"crypto/x509"
+	_ "embed"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
@@ -19,6 +23,12 @@ import (
 
 	"github.com/spf13/cobra"
 )
+
+// cliSigningPublicKey is the embedded ECDSA P-256 public key used to verify
+// CLI release archive signatures during self-update.
+//
+//go:embed signing_pubkey.pem
+var cliSigningPublicKey []byte
 
 const (
 	maxUpdateArchiveBytes  = 256 * 1024 * 1024 // 256 MiB
@@ -180,6 +190,13 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Println("OK")
 
+	// 4b. Verify ECDSA P-256 signature
+	fmt.Print("Verifying signature... ")
+	if err := fetchAndVerifySignature(metaClient, baseURL, archiveName, actualHash, cliSigningPublicKey); err != nil {
+		return fmt.Errorf("signature verification failed: %w", err)
+	}
+	fmt.Println("OK")
+
 	// 5. Extract binary
 	fmt.Print("Installing... ")
 	var binaryData []byte
@@ -257,6 +274,93 @@ func parseChecksumForArchive(checksumBody []byte, archiveName string) (string, e
 		return strings.ToLower(hash), nil
 	}
 	return "", fmt.Errorf("archive %s not found in checksums.txt", archiveName)
+}
+
+// parseSignatureForArchive finds the hex-encoded ASN.1 ECDSA signature for
+// archiveName in a signatures.txt file ("<sig_hex>  <filename>").
+func parseSignatureForArchive(sigBody []byte, archiveName string) (string, error) {
+	for _, line := range strings.Split(string(sigBody), "\n") {
+		parts := strings.Fields(line)
+		if len(parts) != 2 {
+			continue
+		}
+		name := strings.TrimPrefix(parts[1], "*")
+		if name != archiveName && filepath.Base(name) != archiveName {
+			continue
+		}
+		sigHex := parts[0]
+		sigBytes, err := hex.DecodeString(sigHex)
+		if err != nil || len(sigBytes) == 0 {
+			return "", fmt.Errorf("invalid signature hex for %s", archiveName)
+		}
+		return strings.ToLower(sigHex), nil
+	}
+	return "", fmt.Errorf("archive %s not found in signatures.txt", archiveName)
+}
+
+// verifyArchiveSignature verifies an ECDSA P-256 ASN.1 DER signature (hex)
+// against an archive's SHA-256 digest (hex) using pubKeyPEM.
+func verifyArchiveSignature(archiveHashHex, signatureHex string, pubKeyPEM []byte) error {
+	if len(pubKeyPEM) == 0 {
+		return fmt.Errorf("no signing public key embedded in binary")
+	}
+
+	block, _ := pem.Decode(pubKeyPEM)
+	if block == nil {
+		return fmt.Errorf("failed to decode PEM public key")
+	}
+
+	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return fmt.Errorf("failed to parse public key: %w", err)
+	}
+
+	ecdsaPub, ok := pub.(*ecdsa.PublicKey)
+	if !ok {
+		return fmt.Errorf("public key is not ECDSA (got %T)", pub)
+	}
+
+	fileHash, err := hex.DecodeString(archiveHashHex)
+	if err != nil || len(fileHash) != sha256.Size {
+		return fmt.Errorf("invalid archive SHA-256 hash")
+	}
+
+	sig, err := hex.DecodeString(signatureHex)
+	if err != nil || len(sig) == 0 {
+		return fmt.Errorf("invalid signature hex")
+	}
+
+	if !ecdsa.VerifyASN1(ecdsaPub, fileHash, sig) {
+		return fmt.Errorf("invalid signature — archive may have been tampered with")
+	}
+
+	return nil
+}
+
+// fetchAndVerifySignature downloads signatures.txt, extracts the signature for
+// archiveName, and verifies it against actualHash using pubKeyPEM.
+func fetchAndVerifySignature(client *http.Client, baseURL, archiveName, actualHash string, pubKeyPEM []byte) error {
+	sigResp, err := client.Get(baseURL + "/latest/download/signatures.txt")
+	if err != nil {
+		return fmt.Errorf("downloading signatures: %w", err)
+	}
+	defer sigResp.Body.Close()
+
+	if sigResp.StatusCode != http.StatusOK {
+		return fmt.Errorf("downloading signatures failed (status %d)", sigResp.StatusCode)
+	}
+
+	sigBody, err := io.ReadAll(io.LimitReader(sigResp.Body, maxUpdateMetadataBytes))
+	if err != nil {
+		return fmt.Errorf("reading signatures: %w", err)
+	}
+
+	sigHex, err := parseSignatureForArchive(sigBody, archiveName)
+	if err != nil {
+		return err
+	}
+
+	return verifyArchiveSignature(actualHash, sigHex, pubKeyPEM)
 }
 
 // writeTempBinary writes binaryData to a newly created unique temp file in dir

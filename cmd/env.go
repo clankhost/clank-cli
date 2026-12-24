@@ -369,8 +369,10 @@ func parseEnvFile(path string) ([]api.EnvVarCreateRequest, error) {
 		if !ok {
 			continue
 		}
-		// Strip optional quotes from value.
-		value = strings.Trim(value, `"'`)
+		// Strip at most one matching outer pair of quotes from value.
+		if len(value) >= 2 && ((value[0] == '"' && value[len(value)-1] == '"') || (value[0] == '\'' && value[len(value)-1] == '\'')) {
+			value = value[1 : len(value)-1]
+		}
 		vars = append(vars, api.EnvVarCreateRequest{
 			Key:   strings.TrimSpace(key),
 			Value: value,

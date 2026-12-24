@@ -135,7 +135,7 @@ func followDeployment(client *api.Client, deploymentID string) error {
 	case <-sigCh:
 		cancel()
 		fmt.Println("\nInterrupted. Deployment continues in background.")
-		fmt.Printf("Check status: clank services info %s\n", deploymentID)
+		fmt.Printf("Check status: clank deployments info %s\n", deploymentID)
 		return nil
 	case <-done:
 		if exitCode != 0 {

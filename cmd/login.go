@@ -3,6 +3,8 @@ package cmd
 import (
 	"bufio"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"strings"
 	"syscall"
@@ -65,10 +67,13 @@ func runBrowserLogin() error {
 	fmt.Println("  Enter the code above to authorize this device.")
 	fmt.Println()
 
-	url := resp.VerificationURL + "?code=" + resp.UserCode
-	if err := browser.OpenURL(url); err != nil {
+	verifyURL, err := buildVerificationURL(resp.VerificationURL, resp.UserCode)
+	if err != nil {
+		return fmt.Errorf("invalid verification URL: %w", err)
+	}
+	if err := browser.OpenURL(verifyURL); err != nil {
 		fmt.Printf("  Could not open browser. Visit this URL manually:\n")
-		fmt.Printf("  %s\n\n", url)
+		fmt.Printf("  %s\n\n", verifyURL)
 	}
 
 	// 3. Poll for authorization
@@ -164,12 +169,10 @@ func runPasswordLogin() error {
 // runAPIKeyLogin lets users paste an API key directly.
 func runAPIKeyLogin() error {
 	fmt.Print("API Key: ")
-	reader := bufio.NewReader(os.Stdin)
-	line, err := reader.ReadString('\n')
+	key, err := readAPIKeyFromStdin()
 	if err != nil {
-		return fmt.Errorf("reading API key: %w", err)
+		return err
 	}
-	key := strings.TrimSpace(line)
 
 	if key == "" {
 		return fmt.Errorf("API key is required")
@@ -195,6 +198,43 @@ func runAPIKeyLogin() error {
 
 	fmt.Printf("Logged in as %s\n", user.Email)
 	return nil
+}
+
+// buildVerificationURL validates the device login verification URL (requiring
+// HTTPS, or HTTP on loopback) and safely attaches the code query parameter.
+func buildVerificationURL(rawURL, userCode string) (string, error) {
+	if err := validateUpdateURL(rawURL); err != nil {
+		return "", err
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "", err
+	}
+	q := u.Query()
+	q.Set("code", userCode)
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func readAPIKeyFromStdin() (string, error) {
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		raw, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Println()
+		if err != nil {
+			return "", fmt.Errorf("reading API key: %w", err)
+		}
+		return strings.TrimSpace(string(raw)), nil
+	}
+	return readAPIKeyFromReader(os.Stdin)
+}
+
+func readAPIKeyFromReader(r io.Reader) (string, error) {
+	reader := bufio.NewReader(r)
+	line, err := reader.ReadString('\n')
+	if err != nil && err != io.EOF {
+		return "", fmt.Errorf("reading API key: %w", err)
+	}
+	return strings.TrimSpace(line), nil
 }
 
 func init() {

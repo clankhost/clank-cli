@@ -49,6 +49,22 @@ func TestParseEnvFile(t *testing.T) {
 			},
 		},
 		{
+			name:    "preserve unquoted trailing or mismatched quotes",
+			content: "PASS=abc\"\nSINGLE=xyz'\nMIX=\"abc'\n",
+			expected: []api.EnvVarCreateRequest{
+				{Key: "PASS", Value: `abc"`},
+				{Key: "SINGLE", Value: "xyz'"},
+				{Key: "MIX", Value: `"abc'`},
+			},
+		},
+		{
+			name:    "strip only one matching outer quote pair for nested quotes",
+			content: "VAL='\"x\"'\n",
+			expected: []api.EnvVarCreateRequest{
+				{Key: "VAL", Value: `"x"`},
+			},
+		},
+		{
 			name:    "value with equals sign",
 			content: "CONNECTION=host=localhost port=5432\n",
 			expected: []api.EnvVarCreateRequest{

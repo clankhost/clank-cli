@@ -326,3 +326,53 @@ func TestResourcesSetOversubscribedJSONOutputsValidJSON(t *testing.T) {
 		t.Errorf("expected oversubscription warning on stderr, got: %q", stderr)
 	}
 }
+
+func TestBuildVerificationURL(t *testing.T) {
+	got, err := buildVerificationURL("https://clank.host/device", "ABCD-1234")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "https://clank.host/device?code=ABCD-1234" {
+		t.Errorf("got %q, want https://clank.host/device?code=ABCD-1234", got)
+	}
+
+	// Preserves existing query parameters and escapes special characters in code.
+	got, err = buildVerificationURL("http://localhost:5173/device?source=cli", "A+B&x=1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "http://localhost:5173/device?code=A%2BB%26x%3D1&source=cli" {
+		t.Errorf("got %q", got)
+	}
+
+	// Rejects non-HTTPS non-loopback and dangerous schemes.
+	for _, bad := range []string{
+		"javascript:alert(1)",
+		"file:///etc/passwd",
+		"http://evil.example/device",
+		"",
+	} {
+		if _, err := buildVerificationURL(bad, "CODE"); err == nil {
+			t.Errorf("buildVerificationURL(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestReadAPIKeyFromReader(t *testing.T) {
+	got, err := readAPIKeyFromReader(strings.NewReader("  clank_secret123  \n"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "clank_secret123" {
+		t.Errorf("got %q, want clank_secret123", got)
+	}
+
+	// Piped input without trailing newline should also succeed.
+	got, err = readAPIKeyFromReader(strings.NewReader("clank_eofkey"))
+	if err != nil {
+		t.Fatalf("unexpected error on EOF: %v", err)
+	}
+	if got != "clank_eofkey" {
+		t.Errorf("got %q, want clank_eofkey", got)
+	}
+}
