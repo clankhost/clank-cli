@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestLoadDefaults(t *testing.T) {
@@ -161,5 +163,57 @@ func TestSaveTokenAndTeamIDDoNotPersistEnvURL(t *testing.T) {
 	}
 	if loaded.Token != "new-token" || loaded.TeamID != "team-2" {
 		t.Errorf("unexpected token/team: %+v", loaded)
+	}
+}
+
+func TestConcurrentConfigUpdatesPreserveAllFieldsAndBreakStaleLock(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	SetConfigPath(cfgPath)
+	t.Cleanup(func() { SetConfigPath("") })
+
+	// Create a stale lock file and verify it gets cleaned up automatically.
+	lockPath := filepath.Join(dir, ".config.lock")
+	if err := os.WriteFile(lockPath, []byte("99999\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	staleTime := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(lockPath, staleTime, staleTime); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 3)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		errs <- SaveToken("clank_concurrent_tok")
+	}()
+	go func() {
+		defer wg.Done()
+		errs <- SaveBaseURL("https://concurrent.example.com")
+	}()
+	go func() {
+		defer wg.Done()
+		errs <- SaveTeamID("team-concurrent")
+	}()
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent save error: %v", err)
+		}
+	}
+
+	loaded, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if loaded.Token != "clank_concurrent_tok" || loaded.BaseURL != "https://concurrent.example.com" || loaded.TeamID != "team-concurrent" {
+		t.Fatalf("lost update during concurrent saves: %+v", loaded)
+	}
+	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
+		t.Fatalf("lock file %s was not removed after unlock", lockPath)
 	}
 }

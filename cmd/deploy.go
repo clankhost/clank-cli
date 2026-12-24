@@ -65,6 +65,9 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 				_ = output.JSON(deployment)
 			}
 			if code != 0 {
+				if code == 130 {
+					os.Exit(130)
+				}
 				if code == 2 {
 					return fmt.Errorf("timed out after %ds waiting for deployment %s", timeout, deployment.ID)
 				}
@@ -295,8 +298,11 @@ func pollFinalStatus(ctx context.Context, client *api.Client, deploymentID strin
 			return 0
 		}
 
-		dep, err := api.GetDeployment(client, deploymentID)
+		dep, err := api.GetDeploymentContext(ctx, client, deploymentID)
 		if err != nil {
+			if ctx.Err() != nil {
+				return 0
+			}
 			consecutiveErrors++
 			if consecutiveErrors >= pollFinalMaxErrors {
 				fmt.Fprintf(os.Stderr, "Could not check deployment status: %v\n", err)
@@ -345,22 +351,32 @@ var waitPollInterval = 3 * time.Second
 
 // waitForDeployment polls deployment status until it reaches a terminal state.
 // When quiet is true, stdout is left clean (for -o json callers).
-// Returns the latest observed Deployment and exit code (0 active, 1 failure, 2 timeout).
+// Returns the latest observed Deployment and exit code (0 active, 1 failure, 2 timeout, 130 interrupted).
 func waitForDeployment(client *api.Client, deploymentID string, timeoutSec int, quiet bool) (*api.Deployment, int) {
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt)
-	defer signal.Stop(sigCh)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return waitForDeploymentContext(ctx, client, deploymentID, timeoutSec, quiet)
+}
 
+func waitForDeploymentContext(ctx context.Context, client *api.Client, deploymentID string, timeoutSec int, quiet bool) (*api.Deployment, int) {
 	ticker := time.NewTicker(waitPollInterval)
 	defer ticker.Stop()
 
-	deadline := time.After(time.Duration(timeoutSec) * time.Second)
+	deadline := time.NewTimer(time.Duration(timeoutSec) * time.Second)
+	defer deadline.Stop()
+
 	lastStatus := ""
 	var latest *api.Deployment
 
 	check := func() (*api.Deployment, int, bool) {
-		dep, err := api.GetDeployment(client, deploymentID)
+		dep, err := api.GetDeploymentContext(ctx, client, deploymentID)
 		if err != nil {
+			if ctx.Err() != nil {
+				if !quiet {
+					fmt.Println("\nInterrupted. Deployment continues in background.")
+				}
+				return latest, 130, true
+			}
 			if !quiet {
 				fmt.Fprintf(os.Stderr, "Error checking status: %v\n", err)
 			}
@@ -395,12 +411,12 @@ func waitForDeployment(client *api.Client, deploymentID string, timeoutSec int, 
 
 	for {
 		select {
-		case <-sigCh:
+		case <-ctx.Done():
 			if !quiet {
 				fmt.Println("\nInterrupted. Deployment continues in background.")
 			}
-			return latest, 0
-		case <-deadline:
+			return latest, 130
+		case <-deadline.C:
 			if !quiet {
 				fmt.Fprintf(os.Stderr, "Timed out after %ds waiting for deployment.\n", timeoutSec)
 				fmt.Fprintf(os.Stderr, "Check status: clank deployments info %s\n", deploymentID)

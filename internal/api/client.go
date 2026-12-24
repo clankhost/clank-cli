@@ -38,6 +38,11 @@ type apiErrorBody struct {
 
 // do performs an HTTP request and decodes the JSON response.
 func (c *Client) do(method, path string, body any, result any) error {
+	return c.doContext(context.Background(), method, path, body, result)
+}
+
+// doContext performs a context-bound HTTP request and decodes the JSON response.
+func (c *Client) doContext(ctx context.Context, method, path string, body any, result any) error {
 	url := c.BaseURL + path
 
 	var bodyReader io.Reader
@@ -49,7 +54,7 @@ func (c *Client) do(method, path string, body any, result any) error {
 		bodyReader = bytes.NewReader(data)
 	}
 
-	req, err := http.NewRequest(method, url, bodyReader)
+	req, err := http.NewRequestWithContext(ctx, method, url, bodyReader)
 	if err != nil {
 		return fmt.Errorf("creating request: %w", err)
 	}
@@ -115,6 +120,10 @@ func (c *Client) do(method, path string, body any, result any) error {
 
 func (c *Client) get(path string, result any) error {
 	return c.do(http.MethodGet, path, nil, result)
+}
+
+func (c *Client) getContext(ctx context.Context, path string, result any) error {
+	return c.doContext(ctx, http.MethodGet, path, nil, result)
 }
 
 func (c *Client) post(path string, body any, result any) error {

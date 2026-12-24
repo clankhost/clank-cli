@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -37,6 +38,12 @@ type runtimeLogData struct {
 }
 
 func runLogs(cmd *cobra.Command, args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return runLogsWithContext(ctx, cmd, args)
+}
+
+func runLogsWithContext(ctx context.Context, cmd *cobra.Command, args []string) error {
 	serviceID := args[0]
 	buildDeploymentID, _ := cmd.Flags().GetString("build")
 	tail, _ := cmd.Flags().GetInt("tail")
@@ -44,11 +51,6 @@ func runLogs(cmd *cobra.Command, args []string) error {
 	until, _ := cmd.Flags().GetString("until")
 
 	client := newClient()
-
-	// Set up signal handling.
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt)
-	defer signal.Stop(sigCh)
 
 	var path string
 	var eventType string
@@ -71,18 +73,27 @@ func runLogs(cmd *cobra.Command, args []string) error {
 		eventType = "runtime_log"
 	}
 
-	body, err := client.SSEStream(path)
+	body, err := client.SSEStreamContext(ctx, path)
 	if err != nil {
+		if ctx.Err() != nil {
+			fmt.Fprintln(os.Stderr, "\nDisconnected.")
+			return nil
+		}
 		if api.IsNotFound(err) {
 			return fmt.Errorf("no active deployment found for this service")
 		}
 		return err
 	}
 
+	stopClose := context.AfterFunc(ctx, func() {
+		_ = body.Close()
+	})
+	defer stopClose()
+
 	reader := sse.NewReader(body)
 	defer reader.Close()
 
-	// Stream in a goroutine so we can listen for signals.
+	// Stream in a goroutine so we can listen for cancellation.
 	errCh := make(chan error, 1)
 	go func() {
 		for {
@@ -114,10 +125,14 @@ func runLogs(cmd *cobra.Command, args []string) error {
 	}()
 
 	select {
-	case <-sigCh:
+	case <-ctx.Done():
 		fmt.Fprintln(os.Stderr, "\nDisconnected.")
 		return nil
 	case err := <-errCh:
+		if ctx.Err() != nil {
+			fmt.Fprintln(os.Stderr, "\nDisconnected.")
+			return nil
+		}
 		return err
 	}
 }

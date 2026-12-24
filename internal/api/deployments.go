@@ -1,6 +1,9 @@
 package api
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 // Deployment represents a Clank deployment.
 type Deployment struct {
@@ -40,8 +43,13 @@ type DeploymentEvent struct {
 
 // GetDeployment returns a deployment by ID.
 func GetDeployment(c *Client, id string) (*Deployment, error) {
+	return GetDeploymentContext(context.Background(), c, id)
+}
+
+// GetDeploymentContext returns a deployment by ID using the provided context.
+func GetDeploymentContext(ctx context.Context, c *Client, id string) (*Deployment, error) {
 	var deployment Deployment
-	if err := c.get(fmt.Sprintf("/api/deployments/%s", id), &deployment); err != nil {
+	if err := c.getContext(ctx, fmt.Sprintf("/api/deployments/%s", id), &deployment); err != nil {
 		return nil, err
 	}
 	return &deployment, nil

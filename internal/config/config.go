@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
@@ -197,35 +198,86 @@ func SaveTo(targetPath string, cfg *Config) error {
 	return nil
 }
 
+var (
+	configLockTimeout      = 5 * time.Second
+	configLockStaleAfter   = 10 * time.Second
+	configLockPollInterval = 10 * time.Millisecond
+)
+
+// withConfigLock acquires a cross-process lock file (.config.lock) in the
+// config directory before running fn, cleaning up stale locks automatically.
+func withConfigLock(targetPath string, fn func() error) error {
+	cfgPath := targetPath
+	if cfgPath == "" {
+		var err error
+		cfgPath, err = ConfigPath()
+		if err != nil {
+			return err
+		}
+	}
+
+	dir := filepath.Dir(cfgPath)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("creating config directory: %w", err)
+	}
+
+	lockPath := filepath.Join(dir, ".config.lock")
+	deadline := time.Now().Add(configLockTimeout)
+
+	for {
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err == nil {
+			_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
+			_ = f.Close()
+			defer func() { _ = os.Remove(lockPath) }()
+			return fn()
+		}
+		if !os.IsExist(err) {
+			return fmt.Errorf("acquiring config lock %s: %w", lockPath, err)
+		}
+
+		// Break stale lock files left behind by crashed processes.
+		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > configLockStaleAfter {
+			_ = os.Remove(lockPath)
+			continue
+		}
+
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out acquiring config lock %s", lockPath)
+		}
+		time.Sleep(configLockPollInterval)
+	}
+}
+
+func updateConfig(mutate func(*Config)) error {
+	path := getConfigPathOverride()
+	return withConfigLock(path, func() error {
+		cfg, err := load(path, false)
+		if err != nil {
+			return err
+		}
+		mutate(cfg)
+		return SaveTo(path, cfg)
+	})
+}
+
 // SaveToken is a convenience method: load persisted config, update token, save.
 func SaveToken(token string) error {
-	path := getConfigPathOverride()
-	cfg, err := load(path, false)
-	if err != nil {
-		return err
-	}
-	cfg.Token = token
-	return SaveTo(path, cfg)
+	return updateConfig(func(cfg *Config) {
+		cfg.Token = token
+	})
 }
 
 // SaveBaseURL is a convenience method: load persisted config, update base_url, save.
 func SaveBaseURL(baseURL string) error {
-	path := getConfigPathOverride()
-	cfg, err := load(path, false)
-	if err != nil {
-		return err
-	}
-	cfg.BaseURL = baseURL
-	return SaveTo(path, cfg)
+	return updateConfig(func(cfg *Config) {
+		cfg.BaseURL = baseURL
+	})
 }
 
 // SaveTeamID is a convenience method: load persisted config, update team_id, save.
 func SaveTeamID(teamID string) error {
-	path := getConfigPathOverride()
-	cfg, err := load(path, false)
-	if err != nil {
-		return err
-	}
-	cfg.TeamID = teamID
-	return SaveTo(path, cfg)
+	return updateConfig(func(cfg *Config) {
+		cfg.TeamID = teamID
+	})
 }

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -267,5 +268,48 @@ func TestExecPTYSessionFallbackMode(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "command not found\n") || !strings.Contains(stderr, "[exit 127]") {
 		t.Errorf("stderr = %q, want error output and [exit 127]", stderr)
+	}
+}
+
+func TestExecPTYReadDeadlineTriggersOnStalledServer(t *testing.T) {
+	const serviceID = "88888888-8888-8888-8888-888888888888"
+
+	origRead := wsReadDeadline
+	wsReadDeadline = 80 * time.Millisecond
+	t.Cleanup(func() { wsReadDeadline = origRead })
+
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+
+	setupExecTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := testWSUpgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		_ = conn.WriteJSON(consoleServerFrame{
+			Type: "ready",
+			Mode: "pty",
+		})
+		// Stay silent until test finishes so client read deadline fires.
+		<-done
+	}))
+
+	resetFlags(execCmd.Flags())
+	if err := execCmd.Flags().Set("tty", "true"); err != nil {
+		t.Fatal(err)
+	}
+	execInput = strings.NewReader("")
+
+	start := time.Now()
+	_, _, err := captureStdIO(t, func() error {
+		return runExec(execCmd, []string{serviceID})
+	})
+	if err == nil {
+		t.Fatal("expected read deadline timeout error on stalled server")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("read deadline did not trigger promptly (%s)", elapsed)
 	}
 }

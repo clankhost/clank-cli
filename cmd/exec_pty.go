@@ -35,6 +35,11 @@ type consoleClientFrame struct {
 	Rows    int    `json:"rows,omitempty"`
 }
 
+var (
+	wsReadDeadline  = 90 * time.Second
+	wsWriteDeadline = 10 * time.Second
+)
+
 type wsJSONWriter struct {
 	mu   sync.Mutex
 	conn *websocket.Conn
@@ -43,6 +48,10 @@ type wsJSONWriter struct {
 func (w *wsJSONWriter) writeJSON(v any) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if err := w.conn.SetWriteDeadline(time.Now().Add(wsWriteDeadline)); err != nil {
+		return err
+	}
+	defer func() { _ = w.conn.SetWriteDeadline(time.Time{}) }()
 	return w.conn.WriteJSON(v)
 }
 
@@ -187,7 +196,14 @@ func runPTYLoop(conn *websocket.Conn, writer *wsJSONWriter) error {
 		}
 	}()
 
+	// Refresh the read deadline on WebSocket protocol-level pong frames as well.
+	_ = conn.SetReadDeadline(time.Now().Add(wsReadDeadline))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(wsReadDeadline))
+	})
+
 	for {
+		_ = conn.SetReadDeadline(time.Now().Add(wsReadDeadline))
 		var frame consoleServerFrame
 		if err := conn.ReadJSON(&frame); err != nil {
 			if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
@@ -209,7 +225,7 @@ func runPTYLoop(conn *websocket.Conn, writer *wsJSONWriter) error {
 		case "error":
 			return fmt.Errorf("console error: %s", frame.Message)
 		case "pong":
-			// keepalive ack
+			// keepalive ack — read deadline refreshed on next iteration
 		}
 	}
 }

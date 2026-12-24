@@ -119,3 +119,59 @@ func TestPollFinalStatus_TimesOut(t *testing.T) {
 		t.Errorf("pollFinalStatus() on timeout = %d, want 1", code)
 	}
 }
+
+func TestWaitForDeploymentReturns130OnCancel(t *testing.T) {
+	prevInterval := waitPollInterval
+	waitPollInterval = 50 * time.Millisecond
+	t.Cleanup(func() { waitPollInterval = prevInterval })
+
+	reqStarted := make(chan struct{})
+	setupTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-reqStarted:
+		default:
+			close(reqStarted)
+		}
+		// Stall until client cancels request context.
+		<-r.Context().Done()
+	}))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-reqStarted
+		cancel()
+	}()
+
+	start := time.Now()
+	_, code := waitForDeploymentContext(ctx, newClient(), "dep-interrupt", 30, true)
+	if code != 130 {
+		t.Fatalf("waitForDeploymentContext() code = %d, want 130", code)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("waitForDeploymentContext() did not cancel promptly (%s)", elapsed)
+	}
+}
+
+func TestRunLogsCancelsStalledSSERequestOnContextCancel(t *testing.T) {
+	reqStarted := make(chan struct{})
+	setupTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(reqStarted)
+		// Hang before sending headers to simulate stalled SSE endpoint.
+		<-r.Context().Done()
+	}))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-reqStarted
+		cancel()
+	}()
+
+	start := time.Now()
+	err := runLogsWithContext(ctx, logsCmd, []string{"svc-123"})
+	if err != nil {
+		t.Fatalf("runLogsWithContext() err = %v, want nil on interrupt", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("runLogsWithContext() did not cancel promptly (%s)", elapsed)
+	}
+}
