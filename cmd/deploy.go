@@ -16,6 +16,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// exitFunc wraps os.Exit so tests can observe exit codes without terminating the test process.
+var exitFunc = os.Exit
+
 var deployCmd = &cobra.Command{
 	Use:   "deploy <service-id>",
 	Short: "Trigger a deployment for a service",
@@ -137,12 +140,13 @@ func followDeployment(client *api.Client, deploymentID string) error {
 	select {
 	case <-sigCh:
 		cancel()
-		fmt.Println("\nInterrupted. Deployment continues in background.")
-		fmt.Printf("Check status: clank deployments info %s\n", deploymentID)
+		fmt.Fprintln(os.Stderr, "\nInterrupted. Deployment continues in background.")
+		fmt.Fprintf(os.Stderr, "Check status: clank deployments info %s\n", deploymentID)
+		exitFunc(130)
 		return nil
 	case <-done:
 		if exitCode != 0 {
-			os.Exit(exitCode)
+			exitFunc(exitCode)
 		}
 		return nil
 	}

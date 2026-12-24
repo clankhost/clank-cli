@@ -19,6 +19,8 @@ var fleetPollInterval = 3 * time.Second
 // fleetMaxConsecutiveErrors is the max consecutive transient polling failures before aborting.
 var fleetMaxConsecutiveErrors = 5
 
+var errFleetInterrupted = errors.New("fleet deploy wait interrupted")
+
 var fleetCmd = &cobra.Command{
 	Use:   "fleet",
 	Short: "Manage rolling fleet deployments across a project",
@@ -117,9 +119,13 @@ func runFleetDeploy(cmd *cobra.Command, args []string) error {
 	}
 
 	if err != nil {
+		if errors.Is(err, errFleetInterrupted) {
+			exitFunc(130)
+			return nil
+		}
 		return err
 	}
-	if finalResp.Status == "halted" || finalResp.Status == "failed" {
+	if finalResp.Status != "completed" {
 		return fmt.Errorf("fleet deploy %s ended with status %s (%d/%d active, %d failed)",
 			*resp.FleetDeployID, finalResp.Status, finalResp.CompletedCount, finalResp.TotalServices, finalResp.FailedCount)
 	}
@@ -236,9 +242,9 @@ func waitForFleetDeploy(client *api.Client, projectID, fleetDeployID string, tim
 		select {
 		case <-sigCh:
 			if !quiet {
-				fmt.Println("\nInterrupted. Fleet deploy continues in background.")
+				fmt.Fprintln(os.Stderr, "\nInterrupted. Fleet deploy continues in background.")
 			}
-			return latest, nil
+			return latest, errFleetInterrupted
 		case <-deadline.C:
 			return latest, fmt.Errorf("timed out after %s waiting for fleet deploy %s", timeout, fleetDeployID)
 		case <-ticker.C:

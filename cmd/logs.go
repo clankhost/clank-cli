@@ -3,11 +3,13 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 
 	"github.com/clankhost/clank-cli/internal/api"
 	"github.com/clankhost/clank-cli/internal/sse"
@@ -80,6 +82,10 @@ func runLogsWithContext(ctx context.Context, cmd *cobra.Command, args []string) 
 			return nil
 		}
 		if api.IsNotFound(err) {
+			var apiErr *api.APIError
+			if errors.As(err, &apiErr) && strings.TrimSpace(apiErr.Detail) != "" {
+				return err
+			}
 			return fmt.Errorf("no active deployment found for this service")
 		}
 		return err

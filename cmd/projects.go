@@ -61,6 +61,10 @@ var projectsCreateCmd = &cobra.Command{
 			return err
 		}
 
+		if output.IsJSON() {
+			return output.JSON(project)
+		}
+
 		fmt.Printf("Created project %s (id: %s)\n", project.Name, output.ShortID(project.ID))
 		return nil
 	},
@@ -74,6 +78,9 @@ var projectsDeleteCmd = &cobra.Command{
 		client := newClient()
 		if err := api.DeleteProject(client, args[0]); err != nil {
 			return err
+		}
+		if output.IsJSON() {
+			return output.JSON(map[string]any{"deleted": true, "id": args[0]})
 		}
 		fmt.Println("Project deleted.")
 		return nil

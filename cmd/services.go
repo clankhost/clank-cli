@@ -202,6 +202,10 @@ var servicesCreateCmd = &cobra.Command{
 			return err
 		}
 
+		if output.IsJSON() {
+			return output.JSON(svc)
+		}
+
 		fmt.Printf("Created service %s (id: %s)\n", svc.Name, output.ShortID(svc.ID))
 		return nil
 	},
@@ -336,6 +340,9 @@ var servicesDeleteCmd = &cobra.Command{
 		client := newClient()
 		if err := api.DeleteService(client, args[0]); err != nil {
 			return err
+		}
+		if output.IsJSON() {
+			return output.JSON(map[string]any{"deleted": true, "id": args[0]})
 		}
 		fmt.Println("Service deleted.")
 		return nil

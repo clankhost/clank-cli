@@ -276,3 +276,72 @@ func TestBackupsRestoreInteractiveConfirmAndCancel(t *testing.T) {
 		t.Errorf("unexpected stdout: %q", stdout)
 	}
 }
+
+func TestBackupsCreateAndRestoreImmediateFailureReturnsError(t *testing.T) {
+	const serviceID = "11111111-1111-1111-1111-111111111111"
+	const backupID = "66666666-6666-6666-6666-666666666666"
+
+	createErr := "agent offline"
+	restoreStatus := "failed"
+	restoreErr := "pg_restore exited with code 1"
+
+	setupBackupsTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/services/"+serviceID+"/backups":
+			_ = json.NewEncoder(w).Encode(api.Backup{
+				ID:           backupID,
+				ServiceID:    serviceID,
+				Status:       "failed",
+				ErrorMessage: &createErr,
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/services/"+serviceID+"/backups/"+backupID+"/restore":
+			_ = json.NewEncoder(w).Encode(api.Backup{
+				ID:            backupID,
+				ServiceID:     serviceID,
+				Status:        "completed",
+				RestoreStatus: &restoreStatus,
+				RestoreError:  &restoreErr,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	// Create failure (text mode)
+	_, stderr, err := captureStdIO(t, func() error {
+		return runBackupsCreate(backupsCreateCmd, []string{serviceID})
+	})
+	if err == nil || !strings.Contains(err.Error(), createErr) {
+		t.Fatalf("expected create failure error containing %q, got %v", createErr, err)
+	}
+	if !strings.Contains(stderr, createErr) {
+		t.Fatalf("expected error on stderr, got %q", stderr)
+	}
+
+	// Create failure (JSON mode)
+	output.Format = "json"
+	stdout, _, err := captureStdIO(t, func() error {
+		return runBackupsCreate(backupsCreateCmd, []string{serviceID})
+	})
+	if err == nil {
+		t.Fatal("expected non-zero error in JSON mode too")
+	}
+	var got api.Backup
+	if jErr := json.Unmarshal([]byte(stdout), &got); jErr != nil || got.Status != "failed" {
+		t.Fatalf("expected valid failed backup JSON on stdout, got %q (err=%v)", stdout, jErr)
+	}
+
+	// Restore failure (text mode)
+	output.Format = ""
+	resetFlags(backupsRestoreCmd.Flags())
+	_ = backupsRestoreCmd.Flags().Set("yes", "true")
+	_, stderr, err = captureStdIO(t, func() error {
+		return runBackupsRestore(backupsRestoreCmd, []string{serviceID, backupID})
+	})
+	if err == nil || !strings.Contains(err.Error(), restoreErr) {
+		t.Fatalf("expected restore failure error containing %q, got %v", restoreErr, err)
+	}
+	if !strings.Contains(stderr, restoreErr) {
+		t.Fatalf("expected restore error on stderr, got %q", stderr)
+	}
+}

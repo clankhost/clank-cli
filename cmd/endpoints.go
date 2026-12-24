@@ -126,6 +126,9 @@ var endpointsRemoveCmd = &cobra.Command{
 		if err := api.DeleteEndpoint(client, args[0]); err != nil {
 			return err
 		}
+		if output.IsJSON() {
+			return output.JSON(map[string]any{"deleted": true, "id": args[0]})
+		}
 		fmt.Println("Endpoint removed.")
 		return nil
 	},

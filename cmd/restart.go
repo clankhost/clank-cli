@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/clankhost/clank-cli/internal/api"
 	"github.com/clankhost/clank-cli/internal/output"
@@ -91,6 +92,13 @@ in a project at once.`,
 
 type serviceActionFn func(c *api.Client, serviceID string) (*api.ContainerControlResponse, error)
 
+type bulkActionResult struct {
+	ServiceID   string `json:"service_id"`
+	ServiceName string `json:"service_name"`
+	Status      string `json:"status,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
 func runBulkAction(cmd *cobra.Command, action string, fn serviceActionFn) error {
 	projectID, _ := cmd.Flags().GetString("project")
 	if projectID == "" {
@@ -112,20 +120,64 @@ func runBulkAction(cmd *cobra.Command, action string, fn serviceActionFn) error 
 	}
 
 	if len(targets) == 0 {
+		if output.IsJSON() {
+			return output.JSON(map[string]any{
+				"action":     action,
+				"project_id": projectID,
+				"succeeded":  0,
+				"total":      0,
+				"results":    []bulkActionResult{},
+			})
+		}
 		fmt.Println("No deployed services found in this project.")
 		return nil
 	}
 
+	results := make([]bulkActionResult, 0, len(targets))
 	succeeded := 0
 	for _, s := range targets {
-		fmt.Printf("%sing %s... ", action, s.Name)
-		_, err := fn(client, s.ID)
+		if !output.IsJSON() {
+			fmt.Printf("%sing %s... ", action, s.Name)
+		}
+		resp, err := fn(client, s.ID)
+		res := bulkActionResult{
+			ServiceID:   s.ID,
+			ServiceName: s.Name,
+		}
 		if err != nil {
-			fmt.Printf("error: %v\n", err)
+			res.Error = err.Error()
+			if !output.IsJSON() {
+				fmt.Println("failed")
+				fmt.Fprintf(os.Stderr, "Error %sing %s: %v\n", action, s.Name, err)
+			}
 		} else {
-			fmt.Println("done")
+			if resp != nil {
+				res.Status = resp.Status
+			} else {
+				res.Status = "ok"
+			}
+			if !output.IsJSON() {
+				fmt.Println("done")
+			}
 			succeeded++
 		}
+		results = append(results, res)
+	}
+
+	if output.IsJSON() {
+		if err := output.JSON(map[string]any{
+			"action":     action,
+			"project_id": projectID,
+			"succeeded":  succeeded,
+			"total":      len(targets),
+			"results":    results,
+		}); err != nil {
+			return err
+		}
+		if succeeded < len(targets) {
+			return fmt.Errorf("some services failed")
+		}
+		return nil
 	}
 
 	fmt.Printf("\n%sed %d/%d services.\n", action, succeeded, len(targets))

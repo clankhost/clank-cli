@@ -303,6 +303,14 @@ var envDeleteCmd = &cobra.Command{
 			return err
 		}
 
+		if output.IsJSON() {
+			return output.JSON(map[string]any{
+				"deleted":    true,
+				"service_id": serviceID,
+				"key":        key,
+			})
+		}
+
 		fmt.Printf("Deleted %s\n", key)
 		return nil
 	},

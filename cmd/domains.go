@@ -100,6 +100,9 @@ var domainsRemoveCmd = &cobra.Command{
 		if err := api.RemoveDomain(client, args[0]); err != nil {
 			return err
 		}
+		if output.IsJSON() {
+			return output.JSON(map[string]any{"deleted": true, "id": args[0]})
+		}
 		fmt.Println("Domain removed.")
 		return nil
 	},

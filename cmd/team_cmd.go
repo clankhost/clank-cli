@@ -25,6 +25,13 @@ var teamTopListCmd = &cobra.Command{
 			return err
 		}
 
+		if output.IsJSON() {
+			if teams == nil {
+				teams = []api.Team{}
+			}
+			return output.JSON(teams)
+		}
+
 		if len(teams) == 0 {
 			fmt.Println("No teams found.")
 			return nil
@@ -60,6 +67,9 @@ var teamCreateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if output.IsJSON() {
+			return output.JSON(team)
+		}
 		fmt.Printf("Team created: %s (id: %s)\n", team.Name, output.ShortID(team.ID))
 		return nil
 	},
@@ -93,6 +103,10 @@ var teamSwitchCmd = &cobra.Command{
 			return err
 		}
 
+		if output.IsJSON() {
+			return output.JSON(match)
+		}
+
 		fmt.Printf("Switched to team: %s\n", match.Name)
 		return nil
 	},
@@ -103,6 +117,9 @@ var teamCurrentCmd = &cobra.Command{
 	Short: "Show the active team",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if cfg.TeamID == "" {
+			if output.IsJSON() {
+				return output.JSON(map[string]any{"team": nil})
+			}
 			fmt.Println("No active team set. Run 'clank team switch <name>'.")
 			return nil
 		}
@@ -115,13 +132,15 @@ var teamCurrentCmd = &cobra.Command{
 
 		for _, t := range teams {
 			if t.ID == cfg.TeamID {
+				if output.IsJSON() {
+					return output.JSON(t)
+				}
 				fmt.Printf("%s (%s) — role: %s\n", t.Name, t.Slug, t.Role)
 				return nil
 			}
 		}
 
-		fmt.Printf("Active team ID: %s (not found in your teams)\n", output.ShortID(cfg.TeamID))
-		return nil
+		return fmt.Errorf("active team %s not found in your teams — run 'clank team switch <name>'", output.ShortID(cfg.TeamID))
 	},
 }
 
@@ -148,6 +167,13 @@ var teamMemberListCmd = &cobra.Command{
 		members, err := api.ListTeamMembers(client, teamID)
 		if err != nil {
 			return err
+		}
+
+		if output.IsJSON() {
+			if members == nil {
+				members = []api.TeamMember{}
+			}
+			return output.JSON(members)
 		}
 
 		if len(members) == 0 {
@@ -197,6 +223,10 @@ var teamMemberInviteCmd = &cobra.Command{
 			return err
 		}
 
+		if output.IsJSON() {
+			return output.JSON(invite)
+		}
+
 		fmt.Println("Invite created. Share this link with the user:")
 		fmt.Println()
 		fmt.Printf("  %s\n", invite.InviteURL)
@@ -240,6 +270,14 @@ var teamMemberRemoveCmd = &cobra.Command{
 			return err
 		}
 
+		if output.IsJSON() {
+			return output.JSON(map[string]any{
+				"removed":   true,
+				"email":     args[0],
+				"member_id": memberID,
+			})
+		}
+
 		fmt.Printf("Removed %s from the team.\n", args[0])
 		return nil
 	},
@@ -278,6 +316,10 @@ var teamMemberRoleCmd = &cobra.Command{
 		member, err := api.ChangeTeamRole(client, teamID, memberID, args[1])
 		if err != nil {
 			return err
+		}
+
+		if output.IsJSON() {
+			return output.JSON(member)
 		}
 
 		fmt.Printf("Changed %s role to %s.\n", member.Email, member.Role)

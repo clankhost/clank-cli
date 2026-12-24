@@ -270,3 +270,108 @@ func TestFleetDeployWaitConsecutiveErrorsAbort(t *testing.T) {
 		t.Errorf("expected 3 polls before aborting, got %d", polls.Load())
 	}
 }
+
+func TestFleetDeployWaitCancelledReturnsError(t *testing.T) {
+	const projectID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	fleetID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
+
+	setupFleetTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/projects/"+projectID+"/fleet-deploy":
+			_ = json.NewEncoder(w).Encode(api.FleetDeployResponse{
+				FleetDeployID: &fleetID,
+				ProjectID:     projectID,
+				ImageTag:      "ghcr.io/org/app:v2",
+				Status:        "running",
+				TotalBatches:  1,
+				TotalServices: 1,
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/projects/"+projectID+"/fleet-deploy/"+fleetID:
+			_ = json.NewEncoder(w).Encode(api.FleetDeployResponse{
+				FleetDeployID: &fleetID,
+				ProjectID:     projectID,
+				ImageTag:      "ghcr.io/org/app:v2",
+				Status:        "cancelled",
+				TotalBatches:  1,
+				TotalServices: 1,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	_ = fleetDeployCmd.Flags().Set("image", "ghcr.io/org/app:v2")
+	_ = fleetDeployCmd.Flags().Set("wait", "true")
+
+	_, _, err := captureStdIO(t, func() error {
+		return runFleetDeploy(fleetDeployCmd, []string{projectID})
+	})
+	if err == nil || !strings.Contains(err.Error(), "cancelled") {
+		t.Fatalf("expected error on cancelled fleet deploy, got: %v", err)
+	}
+}
+
+func TestRunPushAbortsImmediatelyOnFailureEvent(t *testing.T) {
+	const depID = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+	prevInterval := pushPollInterval
+	pushPollInterval = 5 * time.Millisecond
+	t.Cleanup(func() { pushPollInterval = prevInterval })
+
+	var polls atomic.Int32
+	setupFleetTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/deployments/"+depID+"/push-to-registry":
+			_, _ = w.Write([]byte(`{"target_image":"registry.clank.host/t/app:v1"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/deployments/"+depID:
+			polls.Add(1)
+			_ = json.NewEncoder(w).Encode(api.Deployment{ID: depID, Status: "active"})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/deployments/"+depID+"/events":
+			_ = json.NewEncoder(w).Encode([]api.DeploymentEvent{
+				{ID: "e1", EventType: "push_started", Message: "Pushing image"},
+				{ID: "e2", EventType: "push_failed", Message: "registry auth denied"},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	_, _, err := captureStdIO(t, func() error {
+		return runPush(depID, false)
+	})
+	if err == nil || !strings.Contains(err.Error(), "registry auth denied") {
+		t.Fatalf("expected immediate push failure error, got: %v", err)
+	}
+	if polls.Load() != 1 {
+		t.Fatalf("expected abort on first poll, got %d polls", polls.Load())
+	}
+}
+
+func TestLogs404PreservesServerDetailAndTeamCurrentMissingErrors(t *testing.T) {
+	setupFleetTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/services/svc-missing/logs/stream"):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"detail":"Service svc-missing not found in active team"}`))
+		case r.URL.Path == "/api/teams":
+			_ = json.NewEncoder(w).Encode([]api.Team{
+				{ID: "team-other", Name: "Other", Slug: "other", Role: "owner"},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	// Logs 404 preserves server detail
+	err := runLogs(logsCmd, []string{"svc-missing"})
+	if err == nil || !strings.Contains(err.Error(), "Service svc-missing not found in active team") {
+		t.Fatalf("expected server 404 detail to be preserved, got: %v", err)
+	}
+
+	// team current errors when configured team is missing
+	cfg.TeamID = "team-deleted-id"
+	err = teamCurrentCmd.RunE(teamCurrentCmd, nil)
+	if err == nil || !strings.Contains(err.Error(), "not found in your teams") {
+		t.Fatalf("expected error for missing configured team, got: %v", err)
+	}
+}

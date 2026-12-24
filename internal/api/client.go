@@ -33,7 +33,133 @@ func New(baseURL, token string) *Client {
 
 // apiErrorBody is the error response shape from FastAPI.
 type apiErrorBody struct {
-	Detail string `json:"detail"`
+	Detail    json.RawMessage `json:"detail"`
+	ErrorType string          `json:"error_type"`
+	Message   string          `json:"message"`
+}
+
+const maxErrorBodyBytes = 64 * 1024
+
+// parseAPIError reads a non-2xx HTTP response and converts it into a structured
+// APIError with clean validation formatting, HTML gateway detection, and hints.
+func parseAPIError(resp *http.Response) *APIError {
+	if resp.StatusCode == http.StatusUnauthorized {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBodyBytes))
+		return &APIError{
+			StatusCode: http.StatusUnauthorized,
+			Detail:     "session expired or invalid — run 'clank login' or use 'clank config set token <api-key>'",
+		}
+	}
+
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+	trimmed := strings.TrimSpace(string(respBody))
+
+	// Detect HTML gateway responses (e.g. Cloudflare/nginx 502/503/504 pages).
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	lowerBody := strings.ToLower(trimmed)
+	if strings.Contains(ct, "text/html") ||
+		strings.HasPrefix(lowerBody, "<!doctype html") ||
+		strings.HasPrefix(lowerBody, "<html") {
+		statusText := http.StatusText(resp.StatusCode)
+		if statusText == "" {
+			statusText = "gateway error"
+		}
+		return &APIError{
+			StatusCode: resp.StatusCode,
+			Detail:     fmt.Sprintf("gateway error (%d %s)", resp.StatusCode, statusText),
+			Hint:       hintForAPIError(resp.StatusCode, ""),
+		}
+	}
+
+	detail := trimmed
+	errorType := ""
+
+	var errBody apiErrorBody
+	if len(respBody) > 0 && json.Unmarshal(respBody, &errBody) == nil {
+		errorType = errBody.ErrorType
+		if parsed := formatErrorDetail(errBody.Detail); parsed != "" {
+			detail = parsed
+		} else if errBody.Message != "" {
+			detail = errBody.Message
+		}
+	}
+
+	if detail == "" {
+		detail = http.StatusText(resp.StatusCode)
+	}
+
+	return &APIError{
+		StatusCode: resp.StatusCode,
+		Detail:     detail,
+		ErrorType:  errorType,
+		Hint:       hintForAPIError(resp.StatusCode, errorType),
+	}
+}
+
+// formatErrorDetail decodes FastAPI's flexible `detail` field, supporting plain
+// strings, 422 validation error arrays, and structured detail objects.
+func formatErrorDetail(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+
+	// Case 1: simple string detail
+	var str string
+	if json.Unmarshal(trimmed, &str) == nil {
+		return str
+	}
+
+	// Case 2: FastAPI 422 validation error array: [{"loc": [...], "msg": "..."}]
+	var items []struct {
+		Loc []any  `json:"loc"`
+		Msg string `json:"msg"`
+	}
+	if json.Unmarshal(trimmed, &items) == nil && len(items) > 0 {
+		parts := make([]string, 0, len(items))
+		for _, item := range items {
+			var locParts []string
+			for i, seg := range item.Loc {
+				s := fmt.Sprintf("%v", seg)
+				if i == 0 && (s == "body" || s == "query" || s == "path") {
+					continue
+				}
+				locParts = append(locParts, s)
+			}
+			msg := strings.TrimSpace(item.Msg)
+			if len(locParts) > 0 && msg != "" {
+				parts = append(parts, fmt.Sprintf("%s: %s", strings.Join(locParts, "."), msg))
+			} else if msg != "" {
+				parts = append(parts, msg)
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, "; ")
+		}
+	}
+
+	// Case 3: structured object with message/detail
+	var obj struct {
+		Message string `json:"message"`
+		Detail  string `json:"detail"`
+	}
+	if json.Unmarshal(trimmed, &obj) == nil {
+		if obj.Message != "" {
+			return obj.Message
+		}
+		if obj.Detail != "" {
+			return obj.Detail
+		}
+	}
+
+	return string(trimmed)
+}
+
+func wrapNetworkError(ctx context.Context, prefix, baseURL string, err error) error {
+	if ctx != nil && ctx.Err() != nil {
+		return fmt.Errorf("%s: %w", prefix, err)
+	}
+	return fmt.Errorf("%s: %w\nHint: check your network connection and API URL (%s) with 'clank config show'", prefix, err, baseURL)
 }
 
 // do performs an HTTP request and decodes the JSON response.
@@ -77,7 +203,7 @@ func (c *Client) doContext(ctx context.Context, method, path string, body any, r
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return wrapNetworkError(ctx, "request failed", c.BaseURL, err)
 	}
 	defer resp.Body.Close()
 
@@ -88,20 +214,7 @@ func (c *Client) doContext(ctx context.Context, method, path string, body any, r
 			return nil
 		}
 
-		respBody, _ := io.ReadAll(resp.Body)
-		detail := string(respBody)
-
-		// Try to parse structured error.
-		var errBody apiErrorBody
-		if json.Unmarshal(respBody, &errBody) == nil && errBody.Detail != "" {
-			detail = errBody.Detail
-		}
-
-		if resp.StatusCode == 401 {
-			return &APIError{StatusCode: 401, Detail: "session expired or invalid — run 'clank login' or use 'clank config set token <api-key>'"}
-		}
-
-		return &APIError{StatusCode: resp.StatusCode, Detail: detail}
+		return parseAPIError(resp)
 	}
 
 	// 204 No Content — nothing to decode.
@@ -173,20 +286,12 @@ func (c *Client) SSEStreamContext(ctx context.Context, path string) (io.ReadClos
 	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("SSE request failed: %w", err)
+		return nil, wrapNetworkError(ctx, "SSE request failed", c.BaseURL, err)
 	}
 
 	if resp.StatusCode != 200 {
-		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		detail := string(body)
-
-		var errBody apiErrorBody
-		if json.Unmarshal(body, &errBody) == nil && errBody.Detail != "" {
-			detail = errBody.Detail
-		}
-
-		return nil, &APIError{StatusCode: resp.StatusCode, Detail: detail}
+		defer resp.Body.Close()
+		return nil, parseAPIError(resp)
 	}
 
 	return resp.Body, nil

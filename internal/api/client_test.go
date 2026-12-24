@@ -199,3 +199,98 @@ func TestLoginExtractsCookie(t *testing.T) {
 		t.Errorf("expected email 'admin@test.com', got %q", resp.User.Email)
 	}
 }
+
+func TestParseAPIErrorValidationArrayAndHTMLGatewayAndSSE(t *testing.T) {
+	t.Run("FastAPI 422 validation array", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"detail":[{"loc":["body","port"],"msg":"Input should be a valid integer","type":"int_parsing"},{"loc":["body","name"],"msg":"Field required"}]}`))
+		}))
+		defer srv.Close()
+
+		err := New(srv.URL, "tok").post("/api/services", map[string]any{}, nil)
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		apiErr, ok := err.(*APIError)
+		if !ok {
+			t.Fatalf("expected *APIError, got %T: %v", err, err)
+		}
+		want := "port: Input should be a valid integer; name: Field required"
+		if apiErr.Detail != want {
+			t.Fatalf("Detail = %q, want %q", apiErr.Detail, want)
+		}
+	})
+
+	t.Run("HTML 502 gateway body replaced with concise error and hint", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`<!DOCTYPE html><html><body><h1>502 Bad Gateway</h1><p>cloudflare</p></body></html>`))
+		}))
+		defer srv.Close()
+
+		err := New(srv.URL, "tok").get("/api/projects", nil)
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		msg := err.Error()
+		if contains := "<!DOCTYPE"; len(msg) > 0 && (msg == "" || stringContains(msg, contains) || stringContains(msg, "<html>")) {
+			t.Fatalf("raw HTML leaked into error: %q", msg)
+		}
+		if !stringContains(msg, "502") || !stringContains(msg, "Hint:") {
+			t.Fatalf("expected concise 502 error with hint, got: %q", msg)
+		}
+	})
+
+	t.Run("SSEStreamContext shares parseAPIError 401 hint", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"detail":"Not authenticated"}`))
+		}))
+		defer srv.Close()
+
+		_, err := New(srv.URL, "expired").SSEStream("/api/services/1/logs/stream")
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		if !IsUnauthorized(err) || !stringContains(err.Error(), "clank login") {
+			t.Fatalf("expected 401 with login hint from SSEStream, got: %v", err)
+		}
+	})
+
+	t.Run("error_type and status hints", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusPreconditionFailed)
+			_, _ = w.Write([]byte(`{"detail":"Low disk space","error_type":"disk_guard_blocked"}`))
+		}))
+		defer srv.Close()
+
+		err := New(srv.URL, "tok").post("/api/services/1/deploy", nil, nil)
+		apiErr, ok := err.(*APIError)
+		if !ok {
+			t.Fatalf("expected *APIError, got %T", err)
+		}
+		if apiErr.ErrorType != "disk_guard_blocked" {
+			t.Fatalf("ErrorType = %q, want disk_guard_blocked", apiErr.ErrorType)
+		}
+		if !stringContains(apiErr.Hint, "clank servers cleanup") {
+			t.Fatalf("Hint = %q, expected cleanup guidance", apiErr.Hint)
+		}
+	})
+}
+
+func stringContains(s, sub string) bool {
+	return len(s) >= len(sub) && (s == sub || len(sub) == 0 || indexString(s, sub) >= 0)
+}
+
+func indexString(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}

@@ -92,7 +92,19 @@ func runBackupsCreate(cmd *cobra.Command, args []string) error {
 	}
 
 	if output.IsJSON() {
-		return output.JSON(backup)
+		if err := output.JSON(backup); err != nil {
+			return err
+		}
+		if backup.Status == "failed" {
+			return fmt.Errorf("backup %s failed: %s", output.ShortID(backup.ID), backupFailureReason(backup.ErrorMessage))
+		}
+		return nil
+	}
+
+	if backup.Status == "failed" {
+		reason := backupFailureReason(backup.ErrorMessage)
+		fmt.Fprintf(os.Stderr, "Backup %s failed: %s\n", output.ShortID(backup.ID), reason)
+		return fmt.Errorf("backup %s failed: %s", output.ShortID(backup.ID), reason)
 	}
 
 	fmt.Printf("Backup %s created (status: %s)\n", output.ShortID(backup.ID), backup.Status)
@@ -140,14 +152,27 @@ func runBackupsRestore(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if output.IsJSON() {
-		return output.JSON(backup)
-	}
-
 	status := backup.Status
 	if backup.RestoreStatus != nil && *backup.RestoreStatus != "" {
 		status = *backup.RestoreStatus
 	}
+
+	if output.IsJSON() {
+		if err := output.JSON(backup); err != nil {
+			return err
+		}
+		if status == "failed" {
+			return fmt.Errorf("restore of backup %s failed: %s", output.ShortID(backup.ID), backupFailureReason(backup.RestoreError, backup.ErrorMessage))
+		}
+		return nil
+	}
+
+	if status == "failed" {
+		reason := backupFailureReason(backup.RestoreError, backup.ErrorMessage)
+		fmt.Fprintf(os.Stderr, "Restore of backup %s failed: %s\n", output.ShortID(backup.ID), reason)
+		return fmt.Errorf("restore of backup %s failed: %s", output.ShortID(backup.ID), reason)
+	}
+
 	fmt.Printf("Restore of backup %s started (status: %s)\n", output.ShortID(backup.ID), status)
 	return nil
 }
@@ -165,9 +190,25 @@ var backupsDeleteCmd = &cobra.Command{
 		if err := api.DeleteBackup(client, serviceID, args[1]); err != nil {
 			return err
 		}
+		if output.IsJSON() {
+			return output.JSON(map[string]any{
+				"deleted":    true,
+				"service_id": serviceID,
+				"backup_id":  args[1],
+			})
+		}
 		fmt.Println("Backup deleted.")
 		return nil
 	},
+}
+
+func backupFailureReason(candidates ...*string) string {
+	for _, c := range candidates {
+		if c != nil && strings.TrimSpace(*c) != "" {
+			return strings.TrimSpace(*c)
+		}
+	}
+	return "unknown error"
 }
 
 // formatBytes converts bytes to a human-readable string.

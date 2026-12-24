@@ -31,7 +31,9 @@ func runRollback(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Rolling back to deployment %s\n", output.ShortID(targetID))
+		if !output.IsJSON() {
+			fmt.Printf("Rolling back to deployment %s\n", output.ShortID(targetID))
+		}
 	}
 
 	deployment, err := api.TriggerRollback(client, serviceID, targetID)
@@ -40,6 +42,10 @@ func runRollback(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("a deployment is already in progress for this service")
 		}
 		return err
+	}
+
+	if output.IsJSON() {
+		return output.JSON(deployment)
 	}
 
 	fmt.Printf("Rollback %s triggered (%s)\n", output.ShortID(deployment.ID), deployment.Status)

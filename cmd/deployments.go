@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/clankhost/clank-cli/internal/api"
@@ -169,7 +170,7 @@ func runPush(deploymentID string, noFollow bool) error {
 		return nil
 	}
 
-	// Poll until artifact_scope flips to "registry" or timeout
+	// Poll until artifact_scope flips to "registry", failure is reported, or timeout
 	for i := 0; i < 60; i++ { // 2s * 60 = 2 min timeout
 		time.Sleep(pushPollInterval)
 		d, err := api.GetDeployment(client, deploymentID)
@@ -189,9 +190,45 @@ func runPush(deploymentID string, noFollow bool) error {
 			fmt.Printf("  Digest: %s\n", digest)
 			return nil
 		}
+		if d.ErrorMessage != nil && strings.TrimSpace(*d.ErrorMessage) != "" {
+			if output.IsJSON() {
+				_ = output.JSON(d)
+			}
+			return fmt.Errorf("push failed: %s", strings.TrimSpace(*d.ErrorMessage))
+		}
+		if events, evErr := api.GetDeploymentEvents(client, deploymentID); evErr == nil {
+			if reason := latestPushFailure(events); reason != "" {
+				if output.IsJSON() {
+					_ = output.JSON(d)
+				}
+				return fmt.Errorf("push failed: %s", reason)
+			}
+		}
 	}
 
 	return fmt.Errorf("push timed out after 2 minutes")
+}
+
+// latestPushFailure scans deployment events from newest to oldest and returns
+// the failure message if the most recent push event failed.
+func latestPushFailure(events []api.DeploymentEvent) string {
+	for i := len(events) - 1; i >= 0; i-- {
+		et := strings.ToLower(events[i].EventType)
+		if !strings.Contains(et, "push") {
+			continue
+		}
+		if strings.Contains(et, "fail") || strings.Contains(et, "error") {
+			msg := strings.TrimSpace(events[i].Message)
+			if msg == "" {
+				return events[i].EventType
+			}
+			return msg
+		}
+		if strings.Contains(et, "start") || strings.Contains(et, "complet") || strings.Contains(et, "succeed") {
+			return ""
+		}
+	}
+	return ""
 }
 
 var deploymentsCancelCmd = &cobra.Command{

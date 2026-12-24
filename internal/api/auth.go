@@ -52,11 +52,13 @@ func Login(c *Client, email, password string) (*LoginResponse, string, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != 200 {
-		respBody, _ := io.ReadAll(resp.Body)
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
 		detail := string(respBody)
 		var errBody apiErrorBody
-		if json.Unmarshal(respBody, &errBody) == nil && errBody.Detail != "" {
-			detail = errBody.Detail
+		if json.Unmarshal(respBody, &errBody) == nil {
+			if parsed := formatErrorDetail(errBody.Detail); parsed != "" {
+				detail = parsed
+			}
 		}
 		return nil, "", &APIError{StatusCode: resp.StatusCode, Detail: detail}
 	}
@@ -142,19 +144,15 @@ func PollDeviceToken(c *Client, deviceCode string) (*DeviceTokenResponse, error)
 	defer resp.Body.Close()
 
 	if resp.StatusCode == 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		var errBody apiErrorBody
-		if json.Unmarshal(respBody, &errBody) == nil {
-			if errBody.Detail == "authorization_pending" {
-				return nil, nil // Still pending — not an error
-			}
+		apiErr := parseAPIError(resp)
+		if apiErr.Detail == "authorization_pending" {
+			return nil, nil // Still pending — not an error
 		}
-		return nil, &APIError{StatusCode: 400, Detail: errBody.Detail}
+		return nil, apiErr
 	}
 
 	if resp.StatusCode != 200 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, &APIError{StatusCode: resp.StatusCode, Detail: string(respBody)}
+		return nil, parseAPIError(resp)
 	}
 
 	var tokenResp DeviceTokenResponse

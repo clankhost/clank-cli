@@ -120,6 +120,9 @@ var serversRemoveCmd = &cobra.Command{
 		if err := api.DeleteServer(client, serverID); err != nil {
 			return err
 		}
+		if output.IsJSON() {
+			return output.JSON(map[string]any{"deleted": true, "id": serverID})
+		}
 		fmt.Println("Server decommissioned.")
 		return nil
 	},
