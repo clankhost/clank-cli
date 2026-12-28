@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/clankhost/clank-cli/internal/api"
 	"github.com/clankhost/clank-cli/internal/config"
 	"github.com/spf13/cobra"
 )
@@ -80,14 +81,14 @@ var configSetCmd = &cobra.Command{
 			}
 			fmt.Printf("base_url set to %s\n", value)
 		case "token":
-			if strings.HasPrefix(value, "clank_") {
+			if api.IsAccessKey(value) {
 				// Allow setting API keys directly
 				if err := config.SaveToken(value); err != nil {
 					return err
 				}
 				fmt.Printf("API key set (%s)\n", maskAPIKeyPrefix(value))
 			} else {
-				return fmt.Errorf("use 'clank login' to set a JWT token, or provide an API key (clank_...)")
+				return fmt.Errorf("use 'clank login' to set a JWT token, or provide an access key (clank_... or clankp_...)")
 			}
 		default:
 			return fmt.Errorf("unknown config key: %s (valid keys: base_url, token)", key)

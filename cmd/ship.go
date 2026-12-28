@@ -231,6 +231,24 @@ func (p *shipPlan) findTargets(client *api.Client, project, name, server string)
 				p.Project = shipTarget{ID: pr.ID, Name: pr.Name, Exists: true}
 			}
 		}
+		if !p.Project.Exists {
+			// A limited key cannot create a project, but it already has one.
+			me, err := api.Me(client)
+			if err != nil {
+				return err
+			}
+			if me.AccessKey != nil && len(projects) == 1 {
+				if project == "" {
+					p.Project = shipTarget{ID: projects[0].ID, Name: projects[0].Name, Exists: true}
+				} else {
+					p.need(shipNeed{
+						Code: "PROJECT_NOT_ALLOWED", Who: "human", Blocking: true,
+						Message: fmt.Sprintf("This access key only covers the project %q.", projects[0].Name),
+						Fix:     fmt.Sprintf("Leave out --project, or ask for a key for %q.", project),
+					})
+				}
+			}
+		}
 		if p.Project.Exists {
 			services, err := api.ListServices(client, p.Project.ID)
 			if err != nil {

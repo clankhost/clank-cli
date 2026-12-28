@@ -174,7 +174,7 @@ func (c *Client) setHeaders(req *http.Request) {
 
 	// Auth: API keys use Authorization header; sessions use cookie.
 	if c.Token != "" {
-		if strings.HasPrefix(c.Token, "clank_") {
+		if IsAccessKey(c.Token) {
 			req.Header.Set("Authorization", "Bearer "+c.Token)
 		} else {
 			req.Header.Set("Cookie", "clank_session="+c.Token)
@@ -276,7 +276,7 @@ func (c *Client) SSEStreamContext(ctx context.Context, path string) (io.ReadClos
 	req.Header.Set("Cache-Control", "no-cache")
 
 	if c.Token != "" {
-		if strings.HasPrefix(c.Token, "clank_") {
+		if IsAccessKey(c.Token) {
 			req.Header.Set("Authorization", "Bearer "+c.Token)
 		} else {
 			req.Header.Set("Cookie", "clank_session="+c.Token)

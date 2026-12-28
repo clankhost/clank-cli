@@ -36,6 +36,7 @@ type fakeClank struct {
 	calls    []string // state-changing calls
 	uploaded []string
 	url      string
+	key      *api.KeyLimits
 }
 
 func newFakeClank(t *testing.T) *fakeClank {
@@ -63,6 +64,8 @@ func (f *fakeClank) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /live":
 		w.WriteHeader(404) // an API without a home page still counts as live
+	case "GET /api/auth/me":
+		reply(api.UserResponse{ID: "u1", AccessKey: f.key})
 	case "GET /api/projects":
 		reply(f.projects)
 	case "POST /api/projects":
@@ -221,6 +224,30 @@ func TestShipPlanChangesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".clank")); !os.IsNotExist(err) {
 		t.Error("--plan wrote .clank")
+	}
+}
+
+func TestShipWithLimitedKeyUsesItsProject(t *testing.T) {
+	f := newFakeClank(t)
+	f.projects = []api.Project{{ID: shipProjID, Name: "shop", Slug: "shop"}}
+	f.key = &api.KeyLimits{ProjectID: shipProjID, AccessLevel: "deploy"}
+	dir := shipProject(t, nil)
+
+	var result map[string]any
+	if err := runShipJSON(t, dir, &result); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(f.calls, " "), "POST /api/projects") {
+		t.Errorf("created a project: %v", f.calls)
+	}
+
+	resetFlags(shipCmd.Flags())
+	_ = shipCmd.Flags().Set("project", "other")
+	_ = shipCmd.Flags().Set("plan", "true")
+	var plan shipPlan
+	_ = runShipJSON(t, dir, &plan)
+	if plan.Ready || len(plan.Needs) != 1 || plan.Needs[0].Code != "PROJECT_NOT_ALLOWED" {
+		t.Errorf("plan = %+v", plan)
 	}
 }
 

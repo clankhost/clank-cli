@@ -178,8 +178,8 @@ func runAPIKeyLogin() error {
 		return fmt.Errorf("API key is required")
 	}
 
-	if !strings.HasPrefix(key, "clank_") {
-		return fmt.Errorf("invalid API key format (should start with 'clank_')")
+	if !api.IsAccessKey(key) {
+		return fmt.Errorf("invalid access key format (should start with 'clank_' or 'clankp_')")
 	}
 
 	// Validate the key by calling /api/auth/me

@@ -23,7 +23,8 @@ Examples:
 ## Before Any Operation
 
 1. Run `clank whoami` to confirm authentication.
-2. If it fails, ask the user to run `clank login` (it opens a browser), or to set `CLANK_TOKEN` to an API key.
+2. If it fails, ask the user to run `clank login` (it opens a browser), or to set `CLANK_TOKEN` to an access key.
+3. A key may be limited to one project (`clank whoami` says so). If a command fails with "This access key cannot ...", do not retry or look for another login. Tell the user what you need.
 
 ## Deploy This Project
 
@@ -199,6 +200,11 @@ clank servers list                           # List enrolled servers
 clank servers add "my-server"                # Register server, get install command
 clank servers remove <server-id>             # Decommission server
 ```
+
+### Access Keys
+Keys for coding agents and CI. Create one only when the user asks, and prefer `--project` over `--full`.
+- `clank keys create "<name>" --project <project> [--level read] [--expires 7d]`
+- `clank keys list`, `clank keys revoke <id>`
 
 ### Teams
 ```bash

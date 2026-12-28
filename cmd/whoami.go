@@ -26,6 +26,10 @@ var whoamiCmd = &cobra.Command{
 		}
 
 		fmt.Printf("%s\n", user.Email)
+		if k := user.AccessKey; k != nil {
+			fmt.Printf("Access key %q: %s access to project %s, expires %s\n",
+				k.Name, k.AccessLevel, k.ProjectID, output.TimeUntil(k.ExpiresAt))
+		}
 		return nil
 	},
 }

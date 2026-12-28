@@ -27,6 +27,16 @@ type LoginResponse struct {
 type UserResponse struct {
 	ID    string `json:"id"`
 	Email string `json:"email"`
+	// AccessKey is set when signed in with a limited access key.
+	AccessKey *KeyLimits `json:"access_key,omitempty"`
+}
+
+// KeyLimits is what the limited access key in use covers.
+type KeyLimits struct {
+	Name        string `json:"name"`
+	ProjectID   string `json:"project_id"`
+	AccessLevel string `json:"access_level"`
+	ExpiresAt   string `json:"expires_at"`
 }
 
 // Login authenticates and returns the login response plus the session token
