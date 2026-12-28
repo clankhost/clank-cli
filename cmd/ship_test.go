@@ -322,3 +322,21 @@ func TestClassifyShipFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitReportsBuildingWhilePending(t *testing.T) {
+	events := `[{"event_type":"deployment.created"}]`
+	setupTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/events") {
+			_, _ = io.WriteString(w, events)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":"d","status":"pending"}`)
+	}))
+	if dep, code := waitForDeployment(newClient(), "d", 0, true); code != 2 || dep.Status != "pending" {
+		t.Errorf("not picked up: %+v, %d", dep, code)
+	}
+	events = `[{"event_type":"build.cloning"}]`
+	if dep, code := waitForDeployment(newClient(), "d", 0, true); code != 2 || dep.Status != "building" {
+		t.Errorf("building: %+v, %d", dep, code)
+	}
+}

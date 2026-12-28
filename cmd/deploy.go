@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"time"
 
@@ -373,6 +374,21 @@ var pendingHintAfter = 20 * time.Second
 
 const pendingHint = "the server has not picked up this deployment; check that its agent is connected with 'clank servers list' (it starts by itself once the agent reconnects)"
 
+// buildStarted reports whether the server has begun building a deployment. If
+// that cannot be checked it says yes, so nobody is told to look at a healthy server.
+func buildStarted(client *api.Client, deploymentID string) bool {
+	events, err := api.GetDeploymentEvents(client, deploymentID)
+	if err != nil {
+		return true
+	}
+	for _, e := range events {
+		if strings.HasPrefix(e.EventType, "build.") {
+			return true
+		}
+	}
+	return false
+}
+
 // waitForDeployment polls deployment status until it reaches a terminal state.
 // When quiet is true, stdout is left clean (for -o json callers).
 // Returns the latest observed Deployment and exit code (0 active, 1 failure, 2 timeout, 130 interrupted).
@@ -391,7 +407,7 @@ func waitForDeploymentContext(ctx context.Context, client *api.Client, deploymen
 
 	lastStatus := ""
 	var latest *api.Deployment
-	started, hinted := time.Now(), false
+	started, hinted, building := time.Now(), false, false
 
 	check := func() (*api.Deployment, int, bool) {
 		dep, err := api.GetDeploymentContext(ctx, client, deploymentID)
@@ -413,6 +429,14 @@ func waitForDeploymentContext(ctx context.Context, client *api.Client, deploymen
 			return latest, 0, false
 		}
 		latest = dep
+
+		// A deployment stays pending while it builds; only its events show that.
+		if dep.Status == "pending" {
+			building = building || buildStarted(client, deploymentID)
+			if building {
+				dep.Status = "building"
+			}
+		}
 
 		// On stderr, so it is safe with -o json.
 		if !hinted && dep.Status == "pending" && time.Since(started) >= pendingHintAfter {

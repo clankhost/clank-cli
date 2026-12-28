@@ -39,6 +39,8 @@ func hintForAPIError(statusCode int, errorType string) string {
 		return "Wait for the in-progress operation to finish or cancel it first."
 	case 412:
 		return "A precondition was not met (e.g., server disk guard or agent version). Check the error detail above."
+	case 429:
+		return "Too many requests — wait a minute, then try again."
 	case 502, 503, 504:
 		return "The Clank API or gateway is temporarily unavailable — retry in a few seconds."
 	default:

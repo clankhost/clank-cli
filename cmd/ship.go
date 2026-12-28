@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -449,7 +450,7 @@ func ship(cmd *cobra.Command, client *api.Client, p *shipPlan) error {
 	case checkURL(result.URL):
 		result.Verified = true
 	default:
-		result.Note = "The app passed its health check, but the URL did not answer from this machine. " +
+		result.Note = "The deployment is active, but the URL did not answer from this machine. " +
 			"It may only be reachable from the server's own network."
 	}
 	if output.IsJSON() {
@@ -469,7 +470,7 @@ func reportShipFailure(client *api.Client, dep *api.Deployment, code, timeout in
 		result.ErrorMessage = *dep.ErrorMessage
 	}
 	if lines, err := api.DeploymentLogs(client, dep.ID); err == nil {
-		result.LogTail = lines[max(0, len(lines)-30):]
+		result.LogTail = lines[max(0, len(lines)-60):]
 	}
 	if output.IsJSON() {
 		_ = output.JSON(result)
@@ -510,12 +511,20 @@ var (
 // checkURL reports whether the app itself answers at url.
 func checkURL(url string) bool {
 	client := &http.Client{Timeout: 5 * time.Second}
+	timeouts := 0
 	for i := 0; i < urlCheckTries; i++ {
 		if i > 0 {
 			time.Sleep(urlCheckDelay)
 		}
 		resp, err := client.Get(url)
 		if err != nil {
+			// Nothing answers at all, as with a private address on another network.
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				if timeouts++; timeouts == 2 {
+					return false
+				}
+			}
 			continue
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
