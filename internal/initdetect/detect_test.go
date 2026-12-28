@@ -17,6 +17,10 @@ func TestDetect(t *testing.T) {
 			"package.json":    `{"scripts":{"build":"next build"},"dependencies":{"next":"16"}}`,
 			"next.config.mjs": `export default { output: 'export' }`,
 		}, Result{"nextjs-static", 80}},
+		{"next commented-out export", map[string]string{
+			"package.json":    `{"scripts":{"build":"next build"},"dependencies":{"next":"16"}}`,
+			"next.config.mjs": "const c = {\n  // output: \"export\",\n}",
+		}, Result{"nextjs", 3000}},
 		{"vite", map[string]string{"package.json": `{"scripts":{"build":"vite build"},"devDependencies":{"vite":"7"}}`}, Result{"vite", 80}},
 		{"express", map[string]string{"package.json": `{"scripts":{"start":"node i.js"},"dependencies":{"express":"5"}}`}, Result{"express", 8080}},
 		{"port in start script", map[string]string{"package.json": `{"scripts":{"start":"serve --port 4000"}}`}, Result{"node", 4000}},

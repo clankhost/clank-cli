@@ -232,6 +232,9 @@ func TestWaitErrorExitCodes(t *testing.T) {
 	if err := waitError(dep, 2, 5); ExitCode(err) != 2 {
 		t.Errorf("timeout exit code = %d, want 2", ExitCode(err))
 	}
+	if err := waitError(&api.Deployment{ID: "d", Status: "pending"}, 2, 5); ExitCode(err) != 2 || !strings.Contains(err.Error(), "servers list") {
+		t.Errorf("pending timeout = %v, want exit code 2 and a pointer to the server", err)
+	}
 	if ExitCode(errors.New("x")) != 1 || ExitCode(nil) != 0 || waitError(dep, 0, 5) != nil {
 		t.Error("unexpected exit code mapping")
 	}

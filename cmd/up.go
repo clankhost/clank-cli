@@ -111,11 +111,11 @@ func extractProjectNameFromTOML(content string) string {
 func formatStackAction(action string) string {
 	switch action {
 	case "create":
-		return "\033[32m+ create\033[0m"
+		return output.Color("32", "+ create")
 	case "update":
-		return "\033[33m~ update\033[0m"
+		return output.Color("33", "~ update")
 	case "unchanged":
-		return "\033[90m= unchanged\033[0m"
+		return output.Color("90", "= unchanged")
 	default:
 		return action
 	}

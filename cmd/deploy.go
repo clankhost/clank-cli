@@ -100,6 +100,8 @@ func waitError(dep *api.Deployment, code, timeoutSec int) error {
 	switch {
 	case code == 0:
 		return nil
+	case code == 2 && dep.Status == "pending":
+		return &exitError{code, fmt.Sprintf("timed out after %ds: deployment %s is still pending; %s", timeoutSec, dep.ID, pendingHint)}
 	case code == 2:
 		return &exitError{code, fmt.Sprintf("timed out after %ds waiting for deployment %s", timeoutSec, dep.ID)}
 	case code == 130:
@@ -365,6 +367,12 @@ func pollFinalStatus(ctx context.Context, client *api.Client, deploymentID strin
 // waitPollInterval is the polling cadence for --wait (overridable in tests).
 var waitPollInterval = 3 * time.Second
 
+// pendingHintAfter is how long a deployment may stay pending before --wait
+// says why (overridable in tests).
+var pendingHintAfter = 20 * time.Second
+
+const pendingHint = "the server has not picked up this deployment; check that its agent is connected with 'clank servers list' (it starts by itself once the agent reconnects)"
+
 // waitForDeployment polls deployment status until it reaches a terminal state.
 // When quiet is true, stdout is left clean (for -o json callers).
 // Returns the latest observed Deployment and exit code (0 active, 1 failure, 2 timeout, 130 interrupted).
@@ -383,6 +391,7 @@ func waitForDeploymentContext(ctx context.Context, client *api.Client, deploymen
 
 	lastStatus := ""
 	var latest *api.Deployment
+	started, hinted := time.Now(), false
 
 	check := func() (*api.Deployment, int, bool) {
 		dep, err := api.GetDeploymentContext(ctx, client, deploymentID)
@@ -404,6 +413,12 @@ func waitForDeploymentContext(ctx context.Context, client *api.Client, deploymen
 			return latest, 0, false
 		}
 		latest = dep
+
+		// On stderr, so it is safe with -o json.
+		if !hinted && dep.Status == "pending" && time.Since(started) >= pendingHintAfter {
+			fmt.Fprintln(os.Stderr, "Still pending: "+pendingHint)
+			hinted = true
+		}
 
 		if !quiet && dep.Status != lastStatus {
 			fmt.Printf("Waiting... (%s)\n", output.StatusColor(dep.Status))

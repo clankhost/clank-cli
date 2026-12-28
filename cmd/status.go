@@ -11,9 +11,9 @@ import (
 func formatHealthState(state string) string {
 	switch state {
 	case "healthy":
-		return "\033[32mhealthy\033[0m"
+		return output.Color("32", "healthy")
 	case "degraded":
-		return "\033[31mdegraded\033[0m"
+		return output.Color("31", "degraded")
 	case "not_applicable":
 		return "n/a"
 	case "", "unknown":

@@ -35,7 +35,9 @@ func (p *packageJSON) hasDep(name string) bool {
 var (
 	exposeRe     = regexp.MustCompile(`(?mi)^\s*EXPOSE\s+(\d+)`)
 	portFlagRe   = regexp.MustCompile(`--port[= ](\d+)`)
-	nextExportRe = regexp.MustCompile(`output\s*[:=]\s*['"]export['"]`)
+	nextExportRe = regexp.MustCompile(`\boutput\s*[:=]\s*['"]export['"]`)
+	// "://" is a URL, not a comment.
+	commentRe = regexp.MustCompile(`(^|[^:])//|/\*|^\s*\*`)
 )
 
 // Detect inspects dir. A Dockerfile wins, because the platform uses it as is.
@@ -72,6 +74,18 @@ func Detect(dir string) Result {
 	return Result{}
 }
 
+// nextStaticExport reports whether a Next.js config sets output: "export"
+// outside a comment. Starters often ship the line commented out.
+func nextStaticExport(config string) bool {
+	for _, m := range nextExportRe.FindAllStringIndex(config, -1) {
+		lineStart := strings.LastIndex(config[:m[0]], "\n") + 1
+		if !commentRe.MatchString(config[lineStart:m[0]]) {
+			return true
+		}
+	}
+	return false
+}
+
 func detectNode(dir string, pkg *packageJSON) Result {
 	_, hasBuild := pkg.Scripts["build"]
 	start, hasStart := pkg.Scripts["start"]
@@ -80,7 +94,7 @@ func detectNode(dir string, pkg *packageJSON) Result {
 		switch {
 		case pkg.hasDep("next"):
 			for _, name := range []string{"next.config.js", "next.config.mjs", "next.config.ts"} {
-				if data, err := os.ReadFile(filepath.Join(dir, name)); err == nil && nextExportRe.Match(data) {
+				if data, err := os.ReadFile(filepath.Join(dir, name)); err == nil && nextStaticExport(string(data)) {
 					return Result{"nextjs-static", 80}
 				}
 			}

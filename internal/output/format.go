@@ -7,6 +7,8 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"golang.org/x/term"
 )
 
 // Format is the output format (table or json).
@@ -34,19 +36,28 @@ func Table(headers []string, rows [][]string) {
 	w.Flush()
 }
 
-// StatusColor returns the status string with ANSI color codes.
+// colorOn is false when stdout is piped, so scripts and agents get plain text.
+var colorOn = term.IsTerminal(int(os.Stdout.Fd())) && os.Getenv("NO_COLOR") == ""
+
+// Color wraps text in an ANSI color code when stdout is a terminal.
+func Color(code, text string) string {
+	if !colorOn {
+		return text
+	}
+	return "\033[" + code + "m" + text + "\033[0m"
+}
+
+// StatusColor returns the status string, colored when stdout is a terminal.
 func StatusColor(status string) string {
 	switch status {
 	case "active", "online":
-		return "\033[32m" + status + "\033[0m" // green
+		return Color("32", status) // green
 	case "failed", "offline":
-		return "\033[31m" + status + "\033[0m" // red
+		return Color("31", status) // red
 	case "deploying", "health_checking", "building", "cloning":
-		return "\033[33m" + status + "\033[0m" // yellow
-	case "pending", "queued":
-		return "\033[90m" + status + "\033[0m" // dim
-	case "superseded", "rolled_back", "cancelled":
-		return "\033[90m" + status + "\033[0m" // dim
+		return Color("33", status) // yellow
+	case "pending", "queued", "superseded", "rolled_back", "cancelled":
+		return Color("90", status) // dim
 	default:
 		return status
 	}
