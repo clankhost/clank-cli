@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func TestLoadDefaults(t *testing.T) {
@@ -167,19 +166,15 @@ func TestSaveTokenAndTeamIDDoNotPersistEnvURL(t *testing.T) {
 	}
 }
 
-func TestConcurrentConfigUpdatesPreserveAllFieldsAndBreakStaleLock(t *testing.T) {
+func TestConcurrentConfigUpdatesPreserveAllFields(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.yaml")
 	SetConfigPath(cfgPath)
 	t.Cleanup(func() { SetConfigPath("") })
 
-	// Create a stale lock file and verify it gets cleaned up automatically.
-	lockPath := filepath.Join(dir, ".config.lock")
-	if err := os.WriteFile(lockPath, []byte("99999\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	staleTime := time.Now().Add(-time.Minute)
-	if err := os.Chtimes(lockPath, staleTime, staleTime); err != nil {
+	// A lock file left by an earlier run must not block anyone.
+	lockPath := filepath.Join(dir, ".config.flock")
+	if err := os.WriteFile(lockPath, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -213,9 +208,6 @@ func TestConcurrentConfigUpdatesPreserveAllFieldsAndBreakStaleLock(t *testing.T)
 	}
 	if loaded.Token != "clank_concurrent_tok" || loaded.BaseURL != "https://concurrent.example.com" || loaded.TeamID != "team-concurrent" {
 		t.Fatalf("lost update during concurrent saves: %+v", loaded)
-	}
-	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
-		t.Fatalf("lock file %s was not removed after unlock", lockPath)
 	}
 }
 

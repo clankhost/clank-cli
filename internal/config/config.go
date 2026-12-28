@@ -202,12 +202,12 @@ func SaveTo(targetPath string, cfg *Config) error {
 
 var (
 	configLockTimeout      = 5 * time.Second
-	configLockStaleAfter   = 10 * time.Second
 	configLockPollInterval = 10 * time.Millisecond
 )
 
-// withConfigLock acquires a cross-process lock file (.config.lock) in the
-// config directory before running fn, cleaning up stale locks automatically.
+// withConfigLock runs fn while holding a cross-process lock on .config.flock in
+// the config directory. The file is left in place: deleting it would let two
+// processes hold locks on different files of the same name.
 func withConfigLock(targetPath string, fn func() error) error {
 	cfgPath := targetPath
 	if cfgPath == "" {
@@ -223,27 +223,22 @@ func withConfigLock(targetPath string, fn func() error) error {
 		return fmt.Errorf("creating config directory: %w", err)
 	}
 
-	lockPath := filepath.Join(dir, ".config.lock")
-	deadline := time.Now().Add(configLockTimeout)
+	lockPath := filepath.Join(dir, ".config.flock")
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return fmt.Errorf("opening config lock %s: %w", lockPath, err)
+	}
+	defer func() { _ = f.Close() }() // also releases the lock
 
+	deadline := time.Now().Add(configLockTimeout)
 	for {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err == nil {
-			_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
-			_ = f.Close()
-			defer func() { _ = os.Remove(lockPath) }()
-			return fn()
-		}
-		if !os.IsExist(err) {
+		locked, err := tryLockFile(f)
+		if err != nil {
 			return fmt.Errorf("acquiring config lock %s: %w", lockPath, err)
 		}
-
-		// Break stale lock files left behind by crashed processes.
-		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > configLockStaleAfter {
-			_ = os.Remove(lockPath)
-			continue
+		if locked {
+			return fn()
 		}
-
 		if time.Now().After(deadline) {
 			return fmt.Errorf("timed out acquiring config lock %s", lockPath)
 		}
