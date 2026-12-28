@@ -40,7 +40,7 @@ Examples:
 | `type` | What to do |
 |---|---|
 | `BUILD_FAILED` | Fix the code or add a Dockerfile. |
-| `HEALTH_CHECK_FAILED` | The app must listen on `0.0.0.0`, on the port in `clank.toml`. Clank does not set `PORT` for a Dockerfile you supply. |
+| `HEALTH_CHECK_FAILED` | The app must listen on `0.0.0.0`, on the port in `clank.toml`. Clank sets `PORT` only for Node.js servers it builds without a Dockerfile. |
 | `CHOOSE_SERVER` | Ask the user which server, then pass `--server`. |
 | `NO_SERVER`, `SERVER_OFFLINE`, `SERVER_NOT_RESPONDING` | The user must connect or start a server. |
 | `SERVICE_NOT_UPLOADED` | That service builds from a Git repo. Use `clank deploy`, or pass `--name` for a separate one. |

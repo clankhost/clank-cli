@@ -495,7 +495,7 @@ func classifyShipFailure(status, message string, code int) (errType, hint string
 	case strings.Contains(lower, "build failed"), strings.Contains(lower, "clone failed"):
 		return "BUILD_FAILED", "Read log_tail, fix the code or add a Dockerfile, and run 'clank ship' again."
 	case strings.Contains(lower, "health"):
-		return "HEALTH_CHECK_FAILED", "The app must listen on 0.0.0.0, on the port set in clank.toml. Builds without a Dockerfile also get it as $PORT."
+		return "HEALTH_CHECK_FAILED", "The app must listen on 0.0.0.0, on the port set in clank.toml. Clank sets $PORT only for Node.js servers it builds without a Dockerfile."
 	default:
 		return "DEPLOY_FAILED", "Read log_tail, then run 'clank ship' again."
 	}
