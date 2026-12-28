@@ -1,6 +1,6 @@
 module github.com/clankhost/clank-cli
 
-go 1.26.6
+go 1.26.12
 
 require (
 	github.com/gorilla/websocket v1.5.3
