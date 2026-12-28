@@ -19,7 +19,7 @@ Deploy to and manage the Clank PaaS platform. All operations use the `clank` CLI
 
 1. **Check first**, in the app's folder: `clank ship --plan -o json`. It changes nothing.
    - `ready: false` means something in `needs` is blocking. Fix items marked `"who": "agent"` yourself; ask the user about `"who": "human"`, all in one message.
-   - `ENV_NOT_SET` does not block. Ask the user for values the app needs, have them in a `.env` file, and pass `--env-file .env`.
+   - `ENV_NOT_SET` does not block. Ask the user to put the values the app needs in a `.env` file themselves, not in the chat, and pass `--env-file .env`.
 2. **Deploy**: `clank ship -o json`. Exit code 0 means live, 1 failed, 2 timed out.
    - `.env`, `*.pem` and `*.key` files are never uploaded. They are listed in `skipped_secrets`.
 3. **Report** the `url`. If `verified` is false, say so and pass on the `note`.
