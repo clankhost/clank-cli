@@ -18,7 +18,11 @@ Equivalent to: clank deployments push <current-deployment-id>`,
   clank push <service-id> --no-follow`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		svc, err := api.GetService(client, args[0])
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
+		svc, err := api.GetService(client, serviceID)
 		if err != nil {
 			return err
 		}

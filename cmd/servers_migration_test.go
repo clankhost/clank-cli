@@ -78,6 +78,8 @@ func TestServersRemoveResolvesShortPrefix(t *testing.T) {
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/servers/"):
 			deletedPath = r.URL.Path
 			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/api/services": // older control plane: use the per-project fallback
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -170,6 +172,8 @@ func TestServicesListAllAndServerDirectEndpoint(t *testing.T) {
 				}
 			}
 			_ = json.NewEncoder(w).Encode(filtered)
+		case r.URL.Path == "/api/services": // older control plane: use the per-project fallback
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -249,6 +253,8 @@ func TestServicesListFallbackOn404(t *testing.T) {
 			_ = json.NewEncoder(w).Encode([]api.Service{
 				{ID: svc2, ProjectID: proj2, Name: "web", ServerID: strPtr(srvB)},
 			})
+		case r.URL.Path == "/api/services": // older control plane: use the per-project fallback
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -317,6 +323,8 @@ func TestEndpointsListResolvesServiceAndHintsLegacyDomains(t *testing.T) {
 				{ID: "dom-1", ServiceID: serviceID, Domain: "app.example.com", Status: "active"},
 				{ID: "dom-2", ServiceID: serviceID, Domain: "www.example.com", Status: "active"},
 			})
+		case r.URL.Path == "/api/services": // older control plane: use the per-project fallback
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

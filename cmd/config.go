@@ -40,6 +40,9 @@ var configGetCmd = &cobra.Command{
 			} else {
 				fmt.Println("token:    (not set)")
 			}
+			if cfg.TeamID != "" {
+				fmt.Printf("team_id:  %s\n", cfg.TeamID)
+			}
 			return nil
 		}
 
@@ -53,8 +56,10 @@ var configGetCmd = &cobra.Command{
 			} else {
 				fmt.Println(maskToken(cfg.Token))
 			}
+		case "team_id":
+			fmt.Println(cfg.TeamID)
 		default:
-			return fmt.Errorf("unknown config key: %s (valid keys: base_url, token)", key)
+			return fmt.Errorf("unknown config key: %s (valid keys: base_url, token, team_id)", key)
 		}
 		return nil
 	},

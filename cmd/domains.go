@@ -19,7 +19,11 @@ var domainsListCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		domains, err := api.ListDomains(client, args[0])
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
+		domains, err := api.ListDomains(client, serviceID)
 		if err != nil {
 			return err
 		}
@@ -66,7 +70,11 @@ var domainsAddCmd = &cobra.Command{
 		isPrimary, _ := cmd.Flags().GetBool("primary")
 
 		client := newClient()
-		domain, err := api.AddDomain(client, args[0], api.AddDomainRequest{
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
+		domain, err := api.AddDomain(client, serviceID, api.AddDomainRequest{
 			Domain:    args[1],
 			IsPrimary: isPrimary,
 		})

@@ -18,15 +18,17 @@ rolls back to the most recent deployment before the current one.`,
 }
 
 func runRollback(cmd *cobra.Command, args []string) error {
-	serviceID := args[0]
 	targetID, _ := cmd.Flags().GetString("to")
 	noFollow, _ := cmd.Flags().GetBool("no-follow")
 
 	client := newClient()
+	serviceID, err := resolveServiceID(client, args[0])
+	if err != nil {
+		return err
+	}
 
 	// If no target specified, find the previous deployment.
 	if targetID == "" {
-		var err error
 		targetID, err = findPreviousDeployment(client, serviceID)
 		if err != nil {
 			return err

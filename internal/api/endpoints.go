@@ -4,21 +4,22 @@ import "fmt"
 
 // Endpoint represents an endpoint for a service.
 type Endpoint struct {
-	ID              string  `json:"id"`
-	ServiceID       string  `json:"service_id"`
-	Provider        string  `json:"provider"`
-	Status          string  `json:"status"`
-	Hostname        *string `json:"hostname"`
-	PathPrefix      *string `json:"path_prefix"`
-	TLSMode         string  `json:"tls_mode"`
-	IsPrimary       bool    `json:"is_primary"`
-	URL             *string `json:"url"`
-	ProviderDisplay *string `json:"provider_display"`
-	LastError       *string `json:"last_error"`
-	RouteStatus     *string `json:"route_status"`
-	PublicStatus    *string `json:"public_status"`
-	CreatedAt       string  `json:"created_at"`
-	UpdatedAt       string  `json:"updated_at"`
+	ID              string         `json:"id"`
+	ServiceID       string         `json:"service_id"`
+	Provider        string         `json:"provider"`
+	Status          string         `json:"status"`
+	Hostname        *string        `json:"hostname"`
+	PathPrefix      *string        `json:"path_prefix"`
+	TLSMode         string         `json:"tls_mode"`
+	IsPrimary       bool           `json:"is_primary"`
+	URL             *string        `json:"url"`
+	ProviderDisplay *string        `json:"provider_display"`
+	LastError       *string        `json:"last_error"`
+	RouteStatus     *string        `json:"route_status"`
+	PublicStatus    *string        `json:"public_status"`
+	Diagnostics     map[string]any `json:"diagnostics,omitempty"`
+	CreatedAt       string         `json:"created_at"`
+	UpdatedAt       string         `json:"updated_at"`
 }
 
 // ListEndpoints returns all endpoints for a service.
@@ -28,6 +29,24 @@ func ListEndpoints(c *Client, serviceID string) ([]Endpoint, error) {
 		return nil, err
 	}
 	return endpoints, nil
+}
+
+// CreateEndpointRequest is the body for creating an endpoint.
+type CreateEndpointRequest struct {
+	Provider            string `json:"provider"`
+	Hostname            string `json:"hostname,omitempty"`
+	IsPrimary           bool   `json:"is_primary,omitempty"`
+	CFTunnelToken       string `json:"cf_tunnel_token,omitempty"`
+	TailscalePathPrefix string `json:"tailscale_path_prefix,omitempty"`
+}
+
+// CreateEndpoint gives a service a new URL.
+func CreateEndpoint(c *Client, serviceID string, req CreateEndpointRequest) (*Endpoint, error) {
+	var ep Endpoint
+	if err := c.post(fmt.Sprintf("/api/services/%s/endpoints", serviceID), req, &ep); err != nil {
+		return nil, err
+	}
+	return &ep, nil
 }
 
 // UpdateEndpointRequest is the body for updating an endpoint.

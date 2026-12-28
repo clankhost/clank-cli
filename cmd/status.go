@@ -39,18 +39,27 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	projectID, _ := cmd.Flags().GetString("project")
 
 	if len(args) == 1 {
-		return runServiceStatus(args[0])
+		client := newClient()
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
+		return runServiceStatus(client, serviceID)
 	}
 
 	if projectID == "" {
 		return fmt.Errorf("provide a service-id or use --project <id>")
 	}
 
-	return runProjectStatus(projectID)
+	client := newClient()
+	projectID, err := resolveProjectID(client, projectID)
+	if err != nil {
+		return err
+	}
+	return runProjectStatus(client, projectID)
 }
 
-func runProjectStatus(projectID string) error {
-	client := newClient()
+func runProjectStatus(client *api.Client, projectID string) error {
 	services, err := api.ListServices(client, projectID)
 	if err != nil {
 		return err
@@ -101,16 +110,35 @@ func runProjectStatus(projectID string) error {
 	return nil
 }
 
-func runServiceStatus(serviceID string) error {
-	client := newClient()
+// serviceStatus is the -o json shape of `clank status <service>`.
+type serviceStatus struct {
+	*api.Service
+	URL         string           `json:"url"`
+	Endpoints   []api.Endpoint   `json:"endpoints"`
+	Deployments []api.Deployment `json:"recent_deployments"`
+}
 
+func runServiceStatus(client *api.Client, serviceID string) error {
 	s, err := api.GetService(client, serviceID)
 	if err != nil {
 		return err
 	}
 
 	if output.IsJSON() {
-		return output.JSON(s)
+		endpoints, err := api.ListEndpoints(client, serviceID)
+		if err != nil {
+			return err
+		}
+		deployments, err := api.ListDeployments(client, serviceID)
+		if err != nil {
+			return err
+		}
+		return output.JSON(serviceStatus{
+			Service:     s,
+			URL:         pickEndpointURL(endpoints),
+			Endpoints:   endpoints,
+			Deployments: deployments[:min(5, len(deployments))],
+		})
 	}
 
 	// Header
@@ -199,6 +227,6 @@ func runServiceStatus(serviceID string) error {
 }
 
 func init() {
-	statusCmd.Flags().String("project", "", "project ID for project-level overview")
+	statusCmd.Flags().String("project", "", "project ID, slug, or name for project-level overview")
 	rootCmd.AddCommand(statusCmd)
 }

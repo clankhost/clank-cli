@@ -349,7 +349,7 @@ func TestRunPushAbortsImmediatelyOnFailureEvent(t *testing.T) {
 func TestLogs404PreservesServerDetailAndTeamCurrentMissingErrors(t *testing.T) {
 	setupFleetTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case strings.HasPrefix(r.URL.Path, "/api/services/svc-missing/logs/stream"):
+		case strings.HasPrefix(r.URL.Path, "/api/services/11111111-1111-4111-8111-111111111111/logs/stream"):
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"detail":"Service svc-missing not found in active team"}`))
@@ -363,7 +363,7 @@ func TestLogs404PreservesServerDetailAndTeamCurrentMissingErrors(t *testing.T) {
 	}))
 
 	// Logs 404 preserves server detail
-	err := runLogs(logsCmd, []string{"svc-missing"})
+	err := runLogs(logsCmd, []string{"11111111-1111-4111-8111-111111111111"})
 	if err == nil || !strings.Contains(err.Error(), "Service svc-missing not found in active team") {
 		t.Fatalf("expected server 404 detail to be preserved, got: %v", err)
 	}

@@ -168,7 +168,7 @@ func TestUpsertServiceEnvVars_DuplicateKeysCreateThenUpdate(t *testing.T) {
 	created, updated, last, err := upsertServiceEnvVars(newClient(), serviceID, []api.EnvVarCreateRequest{
 		{Key: "FOO", Value: "from-file"},
 		{Key: "FOO", Value: "from-cli"},
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("upsertServiceEnvVars() unexpected error: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestUpsertServiceEnvVars_PropagatesWriteErrors(t *testing.T) {
 	// Direct call must return non-nil error.
 	_, _, _, err := upsertServiceEnvVars(newClient(), svcFail, []api.EnvVarCreateRequest{
 		{Key: "A", Value: "1"},
-	})
+	}, false)
 	if err == nil {
 		t.Fatal("expected upsertServiceEnvVars to return error on failed write")
 	}

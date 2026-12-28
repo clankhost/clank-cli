@@ -167,7 +167,7 @@ func TestRunLogsCancelsStalledSSERequestOnContextCancel(t *testing.T) {
 	}()
 
 	start := time.Now()
-	err := runLogsWithContext(ctx, logsCmd, []string{"svc-123"})
+	err := runLogsWithContext(ctx, logsCmd, []string{"11111111-1111-4111-8111-111111111111"})
 	if err != nil {
 		t.Fatalf("runLogsWithContext() err = %v, want nil on interrupt", err)
 	}

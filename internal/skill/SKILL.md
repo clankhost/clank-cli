@@ -1,11 +1,11 @@
 ---
 name: clank
-description: Manage Clank platform — projects, services, deploys, env vars, resources, endpoints, domains, backups, servers, and more. All operations use the CLI directly.
+description: Deploy a project to Clank and manage Clank — projects, services, deploys, logs, env vars, endpoints, domains, databases, backups, servers. Use when the user wants to deploy, ship or host something on Clank, or asks about something running there.
 ---
 
 # /clank
 
-Manage the Clank PaaS platform from Claude Code. All operations use the `clank` CLI.
+Deploy to and manage the Clank PaaS platform. All operations use the `clank` CLI.
 
 ## Usage
 
@@ -22,12 +22,49 @@ Examples:
 
 ## Before Any Operation
 
-1. **Verify auth**: Run `clank whoami` to confirm authentication
-2. If unauthorized, run `clank login` to authenticate via device code flow
+1. Run `clank whoami` to confirm authentication.
+2. If it fails, ask the user to run `clank login` (it opens a browser), or to set `CLANK_TOKEN` to an API key.
+
+## Deploy This Project
+
+1. **Prepare**: run `clank init` in the app's directory. It detects the framework, writes `clank.toml`, and fails if Clank cannot build the project. It never writes a Dockerfile, and one is usually not needed.
+   - The app must listen on `0.0.0.0` and on the port in `clank.toml`. Clank does not set `PORT` for a Dockerfile you supply.
+2. **Push**: Clank builds from the Git remote, not from local files. Ask before committing or pushing.
+3. **Find a project and server**: `clank projects list -o json` and `clank servers list -o json`. Ask the user if more than one server fits. Create a project with `clank projects create "Name" -o json`.
+4. **Create the service** (skip if `clank services list --project <project> -o json` already shows it):
+   ```bash
+   clank services create --project <project> --name web --repo owner/repo --server <server> -o json
+   ```
+   Leave out `--port` and `--health-check-path` unless you know them; Clank detects both.
+5. **Set env vars before deploying**: look for names in `.env.example` and the code. Ask the user for values you do not have.
+   ```bash
+   clank env set web -f .env --secret
+   ```
+6. **Deploy and wait**:
+   ```bash
+   clank deploy web --wait -o json
+   ```
+   Exit code 0 means live, 1 failed, 2 timed out.
+7. **Get the URL and check it**: `clank open web --print`, then request it. If there is no URL, run `clank endpoints create web`.
+
+### When a deploy fails
+
+1. Read `error_message` in the deploy output.
+2. `clank deployments events <deployment-id>` shows which step failed.
+3. `clank logs web --build <deployment-id>` shows the build and startup logs.
+
+| Symptom | Usual fix |
+|---|---|
+| Health check failed, connection refused | The app listens on another port or on `127.0.0.1`. Fix it, or run `clank services update web --port <port>`. |
+| Health check failed with 404 | Run `clank services update web --health-check-path ""` to let Clank find a path. |
+| Repository not found | The user must connect the repo in the dashboard under Settings > Integrations. |
+| Works, then crashes | Check `clank logs web` for a missing env var. |
 
 ## CLI Commands Reference
 
-Use these `clank` commands directly. Add `-o json` when chaining output into another step.
+`<service>` is a name, slug or ID. `<project>` and `<server>` accept the same. Deleting a project needs its full ID.
+
+With `-o json`, results go to stdout and errors go to stderr as `{"error": {"message", "status_code", "type", "hint"}}`.
 
 ### Projects
 ```bash
@@ -38,62 +75,75 @@ clank projects delete <project-id>           # Delete project
 
 ### Services
 ```bash
-clank services list --project <project-id>   # List services in project
-clank services info <service-id>             # Service details
-clank services create --project <id> --name "web" --repo "user/repo" --port 3000
-clank services create --project <id> --name "web" --repo "user/repo" --server <server-id>
-clank services create --project <id> --name "app" --image nginx:latest --server <server-id>
-clank services update <service-id> --server <server-id>  # Reassign server
-clank services update <service-id> --name "new-name"     # Rename
-clank services delete <service-id>
+clank services list --project <project>      # List services in project (or --all)
+clank services info <service>             # Service details
+clank services create --project <project> --name web --repo owner/repo --server <server>
+clank services create --project <project> --name "app" --image nginx:latest --server <server>
+clank services update <service> --server <server>  # Reassign server
+clank services update <service> --name "new-name"     # Rename
+clank services update <service> --port 3000           # Also --branch, --health-check-path, --dockerfile-path
+clank services delete <service>
 ```
 
 ### Deploy & Rollback
 ```bash
-clank deploy <service-id>                    # Deploy latest (streams logs)
-clank deploy <service-id> --image <ref>      # Deploy pre-built image (skip build)
-clank deploy <service-id> --no-follow        # Deploy without log streaming
-clank rollback <service-id>                  # Rollback to previous deployment
-clank rollback <service-id> --to <deploy-id> # Rollback to specific deployment
+clank deploy <service>                    # Deploy latest (streams logs)
+clank deploy <service> --image <ref>      # Deploy pre-built image (skip build)
+clank deploy <service> --wait -o json        # Deploy, block until finished, print the result
+clank rollback <service>                  # Rollback to previous deployment
+clank rollback <service> --to <deploy-id> # Rollback to specific deployment
 ```
 
 ### Logs
+Piped output and `-o json` print recent logs and exit; add `--follow` to keep streaming.
 ```bash
-clank logs <service-id>                      # Stream runtime logs
-clank logs <service-id> --tail 100           # Last 100 lines
-clank logs <service-id> --build <deploy-id>  # Build logs for a deployment
+clank logs <service>                         # Recent runtime logs
+clank logs <service> --since 1h --tail 500   # Time window
+clank logs <service> --build <deploy-id>     # Build logs of a deployment
+```
+
+### Run Commands and Databases
+```bash
+clank exec <service> -- <command>            # Run a command in the container
+clank db shell <service> -c "SELECT 1"       # One-shot database query
+```
+
+### Several Services at Once
+```bash
+clank up <project> --dry-run                 # Preview a clank.toml with [[services]] and [[databases]]
+clank up <project> --server <server> --deploy
 ```
 
 ### Environment Variables
 ```bash
-clank env list <service-id>                  # List env vars (secrets masked)
-clank env set <service-id> KEY=VALUE         # Set a variable
-clank env set <service-id> KEY=VALUE --secret # Set as secret
-clank env set <service-id> K1=V1 K2=V2       # Set multiple at once
-clank env set <service-id> -f .env           # Load from .env file
-clank env reveal <service-id> KEY            # Show secret value
-clank env delete <service-id> KEY            # Delete a variable
+clank env list <service>                  # List env vars (secrets masked)
+clank env set <service> KEY=VALUE         # Set a variable (an existing secret stays secret)
+clank env set <service> KEY=VALUE --secret # Set as secret
+clank env set <service> K1=V1 K2=V2       # Set multiple at once
+clank env set <service> -f .env           # Load from .env file
+clank env reveal <service> KEY            # Show secret value
+clank env delete <service> KEY            # Delete a variable
 ```
 
 ### Service Control
 ```bash
-clank restart <service-id>                   # Restart the container
-clank stop <service-id>                      # Stop the container
-clank start <service-id>                     # Start a stopped container
+clank restart <service>                   # Restart the container
+clank stop <service>                      # Stop the container
+clank start <service>                     # Start a stopped container
 ```
 
 ### Custom Domains
 ```bash
-clank domains list <service-id>              # List domains
-clank domains add <service-id> example.com   # Add a domain
-clank domains add <service-id> example.com --primary  # Add as primary
+clank domains list <service>              # List domains
+clank domains add <service> example.com   # Add a domain
+clank domains add <service> example.com --primary  # Add as primary
 clank domains remove <domain-id>             # Remove a domain
 clank domains recheck <domain-id>            # Re-check DNS verification
 ```
 
 ### Deployment History
 ```bash
-clank deployments list <service-id>          # List all deployments (alias: deps)
+clank deployments list <service>          # List all deployments (alias: deps)
 clank deployments info <deployment-id>       # Deployment details
 clank deployments events <deployment-id>     # Lifecycle events
 clank deployments cancel <deployment-id>     # Cancel stuck deployment
@@ -102,28 +152,30 @@ clank deployments push <deployment-id>       # Push image to registry
 
 ### Push to Registry
 ```bash
-clank push <service-id>                      # Push current deployment to registry
-clank push <service-id> --no-follow          # Push without waiting for completion
+clank push <service>                      # Push current deployment to registry
+clank push <service> --no-follow          # Push without waiting for completion
 ```
 
 ### Backups
 ```bash
-clank backups list <service-id>              # List backups
-clank backups create <service-id>            # Create a backup
-clank backups delete <service-id> <backup-id> # Delete a backup
+clank backups list <service>              # List backups
+clank backups create <service>            # Create a backup
+clank backups delete <service> <backup-id> # Delete a backup
 ```
 
 ### Resources (CPU & Memory)
 ```bash
-clank resources <service-id>                 # View CPU/memory limits + server capacity
-clank resources set <service-id> --cpu 1     # Set CPU limit (vCPU)
-clank resources set <service-id> --memory 2048  # Set memory limit (MB)
-clank resources set <service-id> --cpu 0.5 --memory 1024  # Set both
+clank resources <service>                 # View CPU/memory limits + server capacity
+clank resources set <service> --cpu 1     # Set CPU limit (vCPU)
+clank resources set <service> --memory 2048  # Set memory limit (MB)
+clank resources set <service> --cpu 0.5 --memory 1024  # Set both
 ```
 
 ### Endpoints
 ```bash
-clank endpoints list <service-id>            # List endpoints (alias: clank ep list)
+clank endpoints list <service>            # List endpoints (alias: clank ep list)
+clank endpoints create <service>             # Give a service a generated public URL
+clank endpoints create <service> --hostname app.example.com --primary
 clank endpoints update <endpoint-id> --hostname app.example.com  # Update hostname
 clank endpoints update <endpoint-id> --primary  # Set as primary
 clank endpoints remove <endpoint-id>         # Remove an endpoint
@@ -153,56 +205,13 @@ clank team remove user@example.com           # Remove member
 ### Other
 ```bash
 clank whoami                                 # Current user info
-clank open <service-id>                      # Open service URL in browser
+clank open <service> --print                 # Print the service URL (without --print: open it)
 clank version                                # CLI version
 clank update                                 # Self-update CLI
-clank config get <key>                       # Get config value (base_url, token, team_id)
+clank config get <key>                       # Get config value (base_url, team_id)
 clank config set <key> <value>               # Set config value
-clank skill install                          # Install /clank Claude Code skill
+clank skill install                          # Install this skill for Claude Code
 ```
-
-## API Calls (Advanced)
-
-For operations the CLI doesn't cover yet, use `curl` with auth from the CLI config.
-
-### Auth Header Pattern
-
-```bash
-BASE=$(clank config get base_url)
-TOKEN=$(clank config get token)
-TEAM=$(clank config get team_id)
-
-curl -s -H "Cookie: clank_session=$TOKEN" -H "X-Team-Id: $TEAM" \
-  -H "X-Requested-With: XMLHttpRequest" "$BASE/api/..."
-```
-
-If TOKEN starts with `clank_` (API key), use `Authorization: Bearer $TOKEN` instead of Cookie.
-
-### Push Local Image to Registry
-```bash
-curl -s -X POST -H "Cookie: clank_session=$TOKEN" -H "X-Team-Id: $TEAM" \
-  -H "X-Requested-With: XMLHttpRequest" \
-  "$BASE/api/deployments/{deployment_id}/push-to-registry"
-```
-
-## Compound Workflows
-
-For multi-step operations, chain CLI commands:
-
-### Set Up New Service
-1. `clank services create --project <id> --name "web" --repo "user/repo" --port 3000 -o json` → get service_id
-2. `clank env set <service-id> DB_URL=postgres://... API_KEY=sk-123 --secret`
-3. `clank deploy <service-id>` → deploy and stream logs
-
-### Clone Env Vars Between Services
-1. `clank env list <source-service-id> -o json` → get key/value pairs
-2. For each secret: `clank env reveal <source-service-id> KEY`
-3. `clank env set <target-service-id> KEY1=VAL1 KEY2=VAL2`
-
-### Deploy and Monitor
-1. `clank deploy <service-id> --no-follow -o json` → get deployment_id
-2. `clank deployments info <deployment-id>` → check status
-3. If failed: `clank deployments events <deployment-id>` → see what went wrong
 
 ## Critical Rules
 
@@ -210,5 +219,5 @@ For multi-step operations, chain CLI commands:
 - **Use `-o json`** when piping CLI output into another command or parsing it
 - **Use table format** (default) when showing results to the user
 - **Never expose secret env var values** in output unless the user explicitly asks to reveal them
-- **Service IDs are UUIDs** — when the user refers to a service by name, first list services to find the ID
+- **Ask before deleting** a service, project, endpoint or backup, and before `clank env reveal`
 - **Agent servers** connect outbound via gRPC — if a server shows offline, the agent may have lost connection

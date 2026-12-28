@@ -89,6 +89,8 @@ func TestBackupsListTableAndResolveByName(t *testing.T) {
 					CreatedAt:     "2026-01-01T00:00:00Z",
 				},
 			})
+		case r.URL.Path == "/api/services": // older control plane: use the per-project fallback
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

@@ -24,7 +24,11 @@ in a project at once.`,
 			return fmt.Errorf("service-id is required (or use --all --project)")
 		}
 		client := newClient()
-		resp, err := api.RestartService(client, args[0])
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
+		resp, err := api.RestartService(client, serviceID)
 		if err != nil {
 			return err
 		}
@@ -51,7 +55,11 @@ in a project at once.`,
 			return fmt.Errorf("service-id is required (or use --all --project)")
 		}
 		client := newClient()
-		resp, err := api.StopService(client, args[0])
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
+		resp, err := api.StopService(client, serviceID)
 		if err != nil {
 			return err
 		}
@@ -78,7 +86,11 @@ in a project at once.`,
 			return fmt.Errorf("service-id is required (or use --all --project)")
 		}
 		client := newClient()
-		resp, err := api.StartService(client, args[0])
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
+		resp, err := api.StartService(client, serviceID)
 		if err != nil {
 			return err
 		}
@@ -106,6 +118,10 @@ func runBulkAction(cmd *cobra.Command, action string, fn serviceActionFn) error 
 	}
 
 	client := newClient()
+	projectID, err := resolveProjectID(client, projectID)
+	if err != nil {
+		return err
+	}
 	services, err := api.ListServices(client, projectID)
 	if err != nil {
 		return err

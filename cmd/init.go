@@ -4,31 +4,29 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/clankhost/clank-cli/internal/initdetect"
+	"github.com/clankhost/clank-cli/internal/output"
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 )
 
 var initCmd = &cobra.Command{
 	Use:   "init",
-	Short: "Prepare a project for deployment on Clank",
-	Long: `Detect the project type, generate a Dockerfile if missing, and create
-a clank.yaml configuration file. Does NOT deploy — just prepares.`,
+	Short: "Check that a project can be deployed and write clank.toml",
+	Long: `Detect the project type and create a clank.toml with its port. Does NOT deploy.
+
+No Dockerfile is written: Clank generates one when it builds. Add your own
+Dockerfile only if the project needs something special; Clank then uses yours.`,
+	Args: cobra.NoArgs,
 	RunE: runInit,
 }
 
-// clankYAML is the structure written to clank.yaml.
-type clankYAML struct {
-	Service serviceConfig        `yaml:"service"`
-	Env     map[string]string    `yaml:"env,omitempty"`
-}
-
-type serviceConfig struct {
-	Name            string `yaml:"name"`
-	Port            int    `yaml:"port"`
-	HealthCheckPath string `yaml:"health_check_path"`
-	Branch          string `yaml:"branch"`
+type initResult struct {
+	Framework string `json:"framework"`
+	Port      int    `json:"port"`
+	Path      string `json:"path"`
+	Created   bool   `json:"created"`
 }
 
 func runInit(cmd *cobra.Command, args []string) error {
@@ -37,91 +35,69 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("getting current directory: %w", err)
 	}
 
-	nameOverride, _ := cmd.Flags().GetString("name")
-	portOverride, _ := cmd.Flags().GetInt("port")
-
-	// Detect project type.
-	result := initdetect.Detect(dir)
-
-	if nameOverride != "" {
-		result.Name = nameOverride
+	detected := initdetect.Detect(dir)
+	if detected.Framework == "" {
+		return fmt.Errorf("could not tell how to build this project\n\n" +
+			"Clank looks for a Dockerfile, package.json with a \"build\" or \"start\" script,\n" +
+			"requirements.txt, pyproject.toml, or index.html in the current directory.\n" +
+			"Run this from the app's directory, or add a Dockerfile")
 	}
-	if portOverride != 0 {
-		result.Port = portOverride
+	if cmd.Flags().Changed("port") {
+		detected.Port, _ = cmd.Flags().GetInt("port")
+	}
+	if detected.Port != 0 && (detected.Port < 1 || detected.Port > 65535) {
+		return fmt.Errorf("--port must be between 1 and 65535")
 	}
 
-	if result.Type == initdetect.Unknown {
-		fmt.Println("Could not detect project type.")
-		fmt.Println("Supported: Node.js (SPA/server), Python, static HTML")
-		fmt.Println("You can create a Dockerfile manually and re-run 'clank init'.")
+	result := initResult{Framework: detected.Framework, Port: detected.Port, Path: filepath.Join(dir, "clank.toml")}
+	// O_EXCL: never overwrite an existing file.
+	f, err := os.OpenFile(result.Path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	switch {
+	case err == nil:
+		_, writeErr := f.WriteString(initConfigTOML(detected.Port))
+		if closeErr := f.Close(); writeErr == nil {
+			writeErr = closeErr
+		}
+		if writeErr != nil {
+			return fmt.Errorf("writing clank.toml: %w", writeErr)
+		}
+		result.Created = true
+	case !os.IsExist(err):
+		return fmt.Errorf("creating clank.toml: %w", err)
+	}
+
+	if output.IsJSON() {
+		return output.JSON(result)
+	}
+
+	fmt.Printf("Detected: %s\n", detected.Framework)
+	if result.Created {
+		fmt.Println("Created clank.toml")
 	} else {
-		fmt.Printf("Detected: %s (%s)\n", result.Type, result.Framework)
+		fmt.Println("clank.toml already exists, left unchanged.")
 	}
-
-	// Generate Dockerfile if missing.
-	dockerfilePath := filepath.Join(dir, "Dockerfile")
-	if _, err := os.Stat(dockerfilePath); os.IsNotExist(err) {
-		if result.Type != initdetect.Unknown {
-			content, err := initdetect.GenerateDockerfile(result)
-			if err != nil {
-				return fmt.Errorf("generating Dockerfile: %w", err)
-			}
-			if err := os.WriteFile(dockerfilePath, []byte(content), 0644); err != nil {
-				return fmt.Errorf("writing Dockerfile: %w", err)
-			}
-			fmt.Println("Created Dockerfile")
-		}
-	} else {
-		fmt.Println("Dockerfile already exists, skipping.")
-	}
-
-	// Generate clank.yaml if missing.
-	clankPath := filepath.Join(dir, "clank.yaml")
-	if _, err := os.Stat(clankPath); os.IsNotExist(err) {
-		config := clankYAML{
-			Service: serviceConfig{
-				Name:            result.Name,
-				Port:            result.Port,
-				HealthCheckPath: result.HealthCheckPath,
-				Branch:          "main",
-			},
-			Env: map[string]string{
-				"# DATABASE_URL": "",
-				"# API_KEY":      "",
-			},
-		}
-
-		data, err := yaml.Marshal(config)
-		if err != nil {
-			return fmt.Errorf("marshaling clank.yaml: %w", err)
-		}
-
-		header := "# Clank deployment configuration\n# Docs: https://docs.clank.host\n\n"
-		if err := os.WriteFile(clankPath, []byte(header+string(data)), 0644); err != nil {
-			return fmt.Errorf("writing clank.yaml: %w", err)
-		}
-		fmt.Println("Created clank.yaml")
-	} else {
-		fmt.Println("clank.yaml already exists, skipping.")
-	}
-
-	// Summary.
-	fmt.Println()
-	fmt.Printf("  Service: %s\n", result.Name)
-	fmt.Printf("  Port:    %d\n", result.Port)
-	fmt.Printf("  Health:  %s\n", result.HealthCheckPath)
 	fmt.Println()
 	fmt.Println("Next steps:")
-	fmt.Println("  1. Review the generated Dockerfile and clank.yaml")
-	fmt.Println("  2. Push your code to a Git repository")
-	fmt.Println("  3. Run: clank services create --project <id> --name <name> --repo <url>")
-	fmt.Println("  4. Run: clank deploy <service-id>")
-
+	fmt.Println("  1. Commit clank.toml and push to GitHub")
+	fmt.Println("  2. clank services create --project <project> --name <name> --repo <owner/repo> --server <server>")
+	fmt.Println("  3. clank deploy <name>")
 	return nil
 }
 
+func initConfigTOML(port int) string {
+	var b strings.Builder
+	b.WriteString("# Clank deployment configuration. Docs: https://docs.clank.host\n\n[service]\n")
+	if port != 0 {
+		fmt.Fprintf(&b, "port = %d\n", port)
+	} else {
+		b.WriteString("# port = 8080\n")
+	}
+	b.WriteString("# Leave unset to let Clank find a working path.\n# health_check_path = \"/health\"\n")
+	b.WriteString("\n# [env]\n# required = [\"DATABASE_URL\"]\n")
+	return b.String()
+}
+
 func init() {
-	initCmd.Flags().String("name", "", "override detected service name")
-	initCmd.Flags().Int("port", 0, "override detected port")
+	initCmd.Flags().Int("port", 0, "port the app listens on (default: detected)")
 	rootCmd.AddCommand(initCmd)
 }

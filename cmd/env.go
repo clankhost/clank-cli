@@ -23,12 +23,16 @@ var envCmd = &cobra.Command{
 }
 
 var envListCmd = &cobra.Command{
-	Use:   "list <service-id>",
+	Use:   "list <service>",
 	Short: "List environment variables",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		vars, err := api.ListEnvVars(client, args[0])
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
+		vars, err := api.ListEnvVars(client, serviceID)
 		if err != nil {
 			return err
 		}
@@ -67,7 +71,9 @@ type serviceEnvSetResult struct {
 	Error       string `json:"error,omitempty"`
 }
 
-func upsertServiceEnvVars(client *api.Client, serviceID string, vars []api.EnvVarCreateRequest) (int, int, *api.EnvVar, error) {
+// upsertServiceEnvVars creates or updates vars. Existing variables keep their
+// secret flag unless setSecret is true.
+func upsertServiceEnvVars(client *api.Client, serviceID string, vars []api.EnvVarCreateRequest, setSecret bool) (int, int, *api.EnvVar, error) {
 	existing, err := api.ListEnvVars(client, serviceID)
 	if err != nil {
 		return 0, 0, nil, err
@@ -82,10 +88,11 @@ func upsertServiceEnvVars(client *api.Client, serviceID string, vars []api.EnvVa
 	var errs []error
 	for _, v := range vars {
 		if varID, exists := existingByKey[v.Key]; exists {
-			result, err := api.UpdateEnvVar(client, varID, api.EnvVarUpdateRequest{
-				Value:    &v.Value,
-				IsSecret: &v.IsSecret,
-			})
+			req := api.EnvVarUpdateRequest{Value: &v.Value}
+			if setSecret {
+				req.IsSecret = &v.IsSecret
+			}
+			result, err := api.UpdateEnvVar(client, varID, req)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error updating %s: %v\n", v.Key, err)
 				errs = append(errs, fmt.Errorf("updating %s: %w", v.Key, err))
@@ -114,12 +121,14 @@ func upsertServiceEnvVars(client *api.Client, serviceID string, vars []api.EnvVa
 }
 
 var envSetCmd = &cobra.Command{
-	Use:   "set [service-id] KEY=VALUE [KEY=VALUE...]",
+	Use:   "set [service] KEY=VALUE [KEY=VALUE...]",
 	Short: "Set environment variables",
 	Long: `Set one or more environment variables on a service or across all services in a project.
 
 Pass KEY=VALUE pairs as arguments, or use -f to load from a .env file.
 Use --secret to mark all variables as secrets (values will be masked).
+Updating an existing variable keeps its secret setting; pass --secret=false to
+turn a secret back into a plain variable.
 Use --project <project-id-or-slug> to apply variables to every service in the project.`,
 	Example: `  clank env set abc123 DATABASE_URL=postgres://...
   clank env set abc123 API_KEY=sk-123 --secret
@@ -130,9 +139,10 @@ Use --project <project-id-or-slug> to apply variables to every service in the pr
 	RunE: func(cmd *cobra.Command, args []string) error {
 		projectRef, _ := cmd.Flags().GetString("project")
 		isSecret, _ := cmd.Flags().GetBool("secret")
+		setSecret := cmd.Flags().Changed("secret")
 		envFile, _ := cmd.Flags().GetString("file")
 
-		var serviceID string
+		var serviceRef string
 		var kvArgs []string
 		if projectRef != "" {
 			kvArgs = args
@@ -140,7 +150,7 @@ Use --project <project-id-or-slug> to apply variables to every service in the pr
 			if len(args) < 1 {
 				return fmt.Errorf("service-id is required (or use --project <project-id-or-slug>)")
 			}
-			serviceID = args[0]
+			serviceRef = args[0]
 			kvArgs = args[1:]
 		}
 
@@ -181,7 +191,7 @@ Use --project <project-id-or-slug> to apply variables to every service in the pr
 		if os.Getenv("MSYSTEM") != "" {
 			for _, v := range vars {
 				if msysMangledPath.MatchString(v.Value) {
-					fmt.Fprintf(os.Stderr, "Warning: %q looks like an MSYS-mangled path.\n", v.Value)
+					fmt.Fprintf(os.Stderr, "Warning: the value of %s looks like an MSYS-mangled path.\n", v.Key)
 					fmt.Fprintf(os.Stderr, "  Git Bash rewrites Unix paths (e.g., /data → C:/Program Files/Git/data).\n")
 					fmt.Fprintf(os.Stderr, "  Fix: MSYS_NO_PATHCONV=1 clank env set ...\n")
 				}
@@ -200,7 +210,7 @@ Use --project <project-id-or-slug> to apply variables to every service in the pr
 			results := make([]serviceEnvSetResult, 0, len(services))
 			var servicesUpdated, totalCreated, totalUpdated, failed int
 			for _, s := range services {
-				c, u, _, err := upsertServiceEnvVars(client, s.ID, vars)
+				c, u, _, err := upsertServiceEnvVars(client, s.ID, vars, setSecret)
 				res := serviceEnvSetResult{
 					ServiceID:   s.ID,
 					ServiceName: s.Name,
@@ -246,7 +256,11 @@ Use --project <project-id-or-slug> to apply variables to every service in the pr
 			return nil
 		}
 
-		created, updated, lastResult, err := upsertServiceEnvVars(client, serviceID, vars)
+		serviceID, err := resolveServiceID(client, serviceRef)
+		if err != nil {
+			return err
+		}
+		created, updated, lastResult, err := upsertServiceEnvVars(client, serviceID, vars, setSecret)
 		if err != nil {
 			return err
 		}
@@ -273,14 +287,17 @@ Use --project <project-id-or-slug> to apply variables to every service in the pr
 }
 
 var envDeleteCmd = &cobra.Command{
-	Use:   "delete <service-id> <KEY>",
+	Use:   "delete <service> <KEY>",
 	Short: "Delete an environment variable",
 	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		serviceID := args[0]
 		key := args[1]
 
 		client := newClient()
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
 
 		// Find the var by key to get its ID.
 		vars, err := api.ListEnvVars(client, serviceID)
@@ -317,14 +334,17 @@ var envDeleteCmd = &cobra.Command{
 }
 
 var envRevealCmd = &cobra.Command{
-	Use:   "reveal <service-id> <KEY>",
+	Use:   "reveal <service> <KEY>",
 	Short: "Reveal the value of a secret environment variable",
 	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		serviceID := args[0]
 		key := args[1]
 
 		client := newClient()
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
 
 		// Find the var by key to get its ID.
 		vars, err := api.ListEnvVars(client, serviceID)
@@ -357,6 +377,28 @@ var envRevealCmd = &cobra.Command{
 	},
 }
 
+// parseEnvValue strips one matching pair of outer quotes and any trailing
+// " # comment". A '#' inside quotes, or not preceded by a space, is kept.
+func parseEnvValue(value string) string {
+	if value != "" && (value[0] == '"' || value[0] == '\'') {
+		quote := value[:1]
+		if end := strings.LastIndex(value, quote); end > 0 {
+			rest := strings.TrimSpace(value[end+1:])
+			if rest == "" || strings.HasPrefix(rest, "#") {
+				value = value[1:end]
+				if quote == `"` {
+					value = strings.ReplaceAll(value, `\n`, "\n")
+				}
+				return value
+			}
+		}
+	}
+	if i := strings.Index(value, " #"); i >= 0 {
+		value = strings.TrimRight(value[:i], " \t")
+	}
+	return value
+}
+
 // parseEnvFile reads a .env file and returns env var create requests.
 func parseEnvFile(path string) ([]api.EnvVarCreateRequest, error) {
 	f, err := os.Open(path)
@@ -367,20 +409,19 @@ func parseEnvFile(path string) ([]api.EnvVarCreateRequest, error) {
 
 	var vars []api.EnvVarCreateRequest
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(nil, 1024*1024) // certificates and JSON keys exceed the 64 KiB default
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), "\ufeff"))
 		// Skip empty lines and comments.
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		line = strings.TrimPrefix(line, "export ")
 		key, value, ok := strings.Cut(line, "=")
 		if !ok {
 			continue
 		}
-		// Strip at most one matching outer pair of quotes from value.
-		if len(value) >= 2 && ((value[0] == '"' && value[len(value)-1] == '"') || (value[0] == '\'' && value[len(value)-1] == '\'')) {
-			value = value[1 : len(value)-1]
-		}
+		value = parseEnvValue(value)
 		vars = append(vars, api.EnvVarCreateRequest{
 			Key:   strings.TrimSpace(key),
 			Value: value,

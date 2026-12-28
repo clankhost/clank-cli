@@ -127,7 +127,11 @@ var servicesInfoCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		s, err := api.GetService(client, args[0])
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
+		s, err := api.GetService(client, serviceID)
 		if err != nil {
 			return err
 		}
@@ -158,8 +162,8 @@ var servicesInfoCmd = &cobra.Command{
 var servicesCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new service",
-	Example: `  clank services create --project <id> --name web --repo user/repo
-  clank services create --project <id> --name web --repo user/repo --server <server-id>
+	Example: `  clank services create --project <id> --name web --repo owner/repo
+  clank services create --project <id> --name web --repo owner/repo --server <server-id>
   clank services create --project <id> --name app --image nginx:latest --server <server-id>`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		projectID, _ := cmd.Flags().GetString("project")
@@ -170,19 +174,34 @@ var servicesCreateCmd = &cobra.Command{
 		port, _ := cmd.Flags().GetInt("port")
 		serverID, _ := cmd.Flags().GetString("server")
 
+		healthPath, _ := cmd.Flags().GetString("health-check-path")
+		dockerfilePath, _ := cmd.Flags().GetString("dockerfile-path")
+		private, _ := cmd.Flags().GetBool("private")
+
 		if projectID == "" || name == "" {
 			return fmt.Errorf("--project and --name are required")
 		}
-		if repo == "" && image == "" {
-			return fmt.Errorf("one of --repo or --image is required")
+		if (repo == "") == (image == "") {
+			return fmt.Errorf("exactly one of --repo or --image is required")
 		}
 
 		req := api.CreateServiceRequest{
-			Name:     name,
-			RepoURL:  repo,
-			Branch:   branch,
-			Port:     port,
-			ServerID: serverID,
+			Name:           name,
+			RepoURL:        normalizeRepoURL(repo),
+			Branch:         branch,
+			DockerfilePath: dockerfilePath,
+			ServerID:       serverID,
+		}
+		// Send only what was asked for, so the platform can detect the rest.
+		if cmd.Flags().Changed("port") {
+			req.Port = port
+		}
+		if cmd.Flags().Changed("health-check-path") {
+			req.HealthCheckPath = &healthPath
+		}
+		if private {
+			isPublic := false
+			req.IsPublic = &isPublic
 		}
 		if image != "" {
 			req.ResourceType = "docker_image"
@@ -190,6 +209,16 @@ var servicesCreateCmd = &cobra.Command{
 		}
 
 		client := newClient()
+		projectID, err := resolveProjectID(client, projectID)
+		if err != nil {
+			return err
+		}
+		if repo != "" && branch == "" {
+			// Best effort: without access to the repo the API assumes "main".
+			if detected, err := api.DefaultBranch(client, req.RepoURL); err == nil {
+				req.Branch = detected
+			}
+		}
 		if serverID != "" {
 			resolvedServerID, err := resolveServerID(client, serverID)
 			if err != nil {
@@ -237,6 +266,16 @@ var servicesUpdateCmd = &cobra.Command{
 			req.Port = &v
 			changed = true
 		}
+		if cmd.Flags().Changed("health-check-path") {
+			v, _ := cmd.Flags().GetString("health-check-path")
+			req.HealthCheckPath = &v
+			changed = true
+		}
+		if cmd.Flags().Changed("dockerfile-path") {
+			v, _ := cmd.Flags().GetString("dockerfile-path")
+			req.DockerfilePath = &v
+			changed = true
+		}
 		if cmd.Flags().Changed("branch") {
 			v, _ := cmd.Flags().GetString("branch")
 			req.Branch = &v
@@ -249,7 +288,7 @@ var servicesUpdateCmd = &cobra.Command{
 		}
 
 		if !changed {
-			return fmt.Errorf("at least one flag is required (--server, --name, --port, --branch, --auto-deploy)")
+			return fmt.Errorf("at least one flag is required (--server, --name, --port, --branch, --health-check-path, --dockerfile-path, --auto-deploy)")
 		}
 
 		client := newClient()
@@ -260,7 +299,11 @@ var servicesUpdateCmd = &cobra.Command{
 			}
 			req.ServerID = &resolvedServerID
 		}
-		svc, err := api.UpdateService(client, args[0], req)
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
+		svc, err := api.UpdateService(client, serviceID, req)
 		if err != nil {
 			return err
 		}
@@ -313,13 +356,7 @@ environment variables and configuration, without rebuilding from source.`,
 			if output.IsJSON() {
 				_ = output.JSON(dep)
 			}
-			if code != 0 {
-				if code == 2 {
-					return fmt.Errorf("timed out after %ds waiting for restart deployment %s", timeout, dep.ID)
-				}
-				return fmt.Errorf("restart deployment %s ended with status %s", dep.ID, dep.Status)
-			}
-			return nil
+			return waitError(dep, code, timeout)
 		}
 
 		if output.IsJSON() {
@@ -338,11 +375,15 @@ var servicesDeleteCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		if err := api.DeleteService(client, args[0]); err != nil {
+		serviceID, err := resolveServiceIDExact(client, args[0])
+		if err != nil {
+			return err
+		}
+		if err := api.DeleteService(client, serviceID); err != nil {
 			return err
 		}
 		if output.IsJSON() {
-			return output.JSON(map[string]any{"deleted": true, "id": args[0]})
+			return output.JSON(map[string]any{"deleted": true, "id": serviceID})
 		}
 		fmt.Println("Service deleted.")
 		return nil
@@ -353,17 +394,22 @@ func init() {
 	servicesListCmd.Flags().String("project", "", "project ID, slug, or name")
 	servicesListCmd.Flags().Bool("all", false, "list services across all projects")
 	servicesListCmd.Flags().String("server", "", "filter services by server ID, prefix, slug, or name")
-	servicesCreateCmd.Flags().String("project", "", "project ID (required)")
+	servicesCreateCmd.Flags().String("project", "", "project ID, slug, or name (required)")
 	servicesCreateCmd.Flags().String("name", "", "service name (required)")
-	servicesCreateCmd.Flags().String("repo", "", "git repository URL")
+	servicesCreateCmd.Flags().String("repo", "", "git repository URL, or owner/repo for GitHub")
 	servicesCreateCmd.Flags().String("image", "", "Docker image (for image-based services)")
-	servicesCreateCmd.Flags().String("branch", "main", "git branch")
-	servicesCreateCmd.Flags().Int("port", 8080, "container port")
+	servicesCreateCmd.Flags().String("branch", "", "git branch (default: the repository's default branch)")
+	servicesCreateCmd.Flags().Int("port", 0, "container port (default: detected from the repo, else 8080)")
+	servicesCreateCmd.Flags().String("health-check-path", "", "path that must return 2xx/3xx (default: detected; \"\" to auto-detect)")
+	servicesCreateCmd.Flags().String("dockerfile-path", "", "Dockerfile path within the repo (default: Dockerfile)")
+	servicesCreateCmd.Flags().Bool("private", false, "do not give the service a public URL")
 	servicesCreateCmd.Flags().String("server", "", "server ID to deploy on")
 
 	servicesUpdateCmd.Flags().String("server", "", "reassign to a different server")
 	servicesUpdateCmd.Flags().String("name", "", "rename the service")
 	servicesUpdateCmd.Flags().Int("port", 0, "change container port")
+	servicesUpdateCmd.Flags().String("health-check-path", "", "change the health check path (\"\" to auto-detect)")
+	servicesUpdateCmd.Flags().String("dockerfile-path", "", "change the Dockerfile path within the repo")
 	servicesUpdateCmd.Flags().String("branch", "", "change git branch")
 	servicesUpdateCmd.Flags().Bool("auto-deploy", false, "enable or disable auto-deploy on git push (--auto-deploy=true|false)")
 

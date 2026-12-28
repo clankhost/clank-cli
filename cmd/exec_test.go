@@ -96,6 +96,8 @@ func TestExecOneShotByServiceName(t *testing.T) {
 				Truncated:  false,
 				DurationMS: 42,
 			})
+		case r.URL.Path == "/api/services": // older control plane: use the per-project fallback
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

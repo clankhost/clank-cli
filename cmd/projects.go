@@ -76,6 +76,9 @@ var projectsDeleteCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
+		if !isUUID(args[0]) {
+			return fmt.Errorf("deleting a project needs its full ID — find it with 'clank projects list -o json'")
+		}
 		if err := api.DeleteProject(client, args[0]); err != nil {
 			return err
 		}

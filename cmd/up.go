@@ -1,14 +1,13 @@
 package cmd
 
 import (
-	"bufio"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/clankhost/clank-cli/internal/api"
 	"github.com/clankhost/clank-cli/internal/output"
+	toml "github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
 )
 
@@ -69,8 +68,12 @@ func runUp(cmd *cobra.Command, args []string) error {
 	}
 
 	var serverID *string
-	if trimmed := strings.TrimSpace(serverIDFlag); trimmed != "" {
-		serverID = &trimmed
+	if strings.TrimSpace(serverIDFlag) != "" {
+		resolved, err := resolveServerID(client, serverIDFlag)
+		if err != nil {
+			return err
+		}
+		serverID = &resolved
 	}
 
 	resp, err := api.SyncProjectStack(client, projectID, api.StackSyncRequest{
@@ -91,40 +94,18 @@ func runUp(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// extractProjectNameFromTOML extracts [project].name from a clank.toml file
-// without requiring an external TOML parser dependency.
+// extractProjectNameFromTOML returns [project].name, or "" when it is absent or
+// the file is invalid (the API reports syntax errors with line numbers).
 func extractProjectNameFromTOML(content string) string {
-	inProject := false
-	scanner := bufio.NewScanner(strings.NewReader(content))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if strings.HasPrefix(line, "[") {
-			inProject = line == "[project]"
-			continue
-		}
-		if !inProject {
-			continue
-		}
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		if strings.TrimSpace(key) != "name" {
-			continue
-		}
-		val = strings.TrimSpace(val)
-		if idx := strings.Index(val, " #"); idx >= 0 {
-			val = strings.TrimSpace(val[:idx])
-		}
-		if unquoted, err := strconv.Unquote(val); err == nil {
-			return strings.TrimSpace(unquoted)
-		}
-		return strings.Trim(val, "'\" ")
+	var doc struct {
+		Project struct {
+			Name string `toml:"name"`
+		} `toml:"project"`
 	}
-	return ""
+	if err := toml.Unmarshal([]byte(content), &doc); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(doc.Project.Name)
 }
 
 func formatStackAction(action string) string {

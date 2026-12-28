@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -38,7 +39,6 @@ streaming logs — ideal for CI/CD scripts.`,
 }
 
 func runDeploy(cmd *cobra.Command, args []string) error {
-	serviceID := args[0]
 	noFollow, _ := cmd.Flags().GetBool("no-follow")
 	wait, _ := cmd.Flags().GetBool("wait")
 	timeout, _ := cmd.Flags().GetInt("timeout")
@@ -46,6 +46,10 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 	force, _ := cmd.Flags().GetBool("force")
 
 	client := newClient()
+	serviceID, err := resolveServiceID(client, args[0])
+	if err != nil {
+		return err
+	}
 
 	deployment, err := api.TriggerDeployWithOptions(client, serviceID, api.DeployRequest{
 		ImageTag: imageTag,
@@ -67,20 +71,10 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 			} else {
 				_ = output.JSON(deployment)
 			}
-			if code != 0 {
-				if code == 130 {
-					os.Exit(130)
-				}
-				if code == 2 {
-					return fmt.Errorf("timed out after %ds waiting for deployment %s", timeout, deployment.ID)
-				}
-				status := deployment.Status
-				if finalDep != nil {
-					status = finalDep.Status
-				}
-				return fmt.Errorf("deployment %s ended with status %s", deployment.ID, status)
+			if finalDep == nil {
+				finalDep = deployment
 			}
-			return nil
+			return waitError(finalDep, code, timeout)
 		}
 		return output.JSON(deployment)
 	}
@@ -99,6 +93,24 @@ func runDeploy(cmd *cobra.Command, args []string) error {
 	}
 
 	return followDeployment(client, deployment.ID)
+}
+
+// waitError turns a waitForDeployment exit code into an error that carries it.
+func waitError(dep *api.Deployment, code, timeoutSec int) error {
+	switch {
+	case code == 0:
+		return nil
+	case code == 2:
+		return &exitError{code, fmt.Sprintf("timed out after %ds waiting for deployment %s", timeoutSec, dep.ID)}
+	case code == 130:
+		return &exitError{code, fmt.Sprintf("interrupted; deployment %s continues in the background", dep.ID)}
+	case !api.IsTerminalStatus(dep.Status):
+		return &exitError{code, fmt.Sprintf("could not confirm the result of deployment %s (last status: %s)", dep.ID, dep.Status)}
+	case dep.ErrorMessage != nil && *dep.ErrorMessage != "":
+		return &exitError{code, fmt.Sprintf("deployment %s ended with status %s: %s", dep.ID, dep.Status, *dep.ErrorMessage)}
+	default:
+		return &exitError{code, fmt.Sprintf("deployment %s ended with status %s", dep.ID, dep.Status)}
+	}
 }
 
 // followDeployment streams build logs and deployment events until a terminal state.
@@ -383,6 +395,11 @@ func waitForDeploymentContext(ctx context.Context, client *api.Client, deploymen
 			}
 			if !quiet {
 				fmt.Fprintf(os.Stderr, "Error checking status: %v\n", err)
+			}
+			// Retrying cannot fix a revoked key or a deleted deployment.
+			var apiErr *api.APIError
+			if errors.As(err, &apiErr) && (apiErr.StatusCode == 401 || apiErr.StatusCode == 403 || apiErr.StatusCode == 404) {
+				return latest, 1, true
 			}
 			return latest, 0, false
 		}

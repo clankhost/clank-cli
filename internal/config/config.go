@@ -40,7 +40,7 @@ func getConfigPathOverride() string {
 type Config struct {
 	BaseURL string `mapstructure:"base_url" yaml:"base_url"`
 	Token   string `mapstructure:"token" yaml:"token"`
-	TeamID string `mapstructure:"team_id" yaml:"team_id"`
+	TeamID  string `mapstructure:"team_id" yaml:"team_id"`
 }
 
 // configDir returns the platform-appropriate config directory.
@@ -89,6 +89,8 @@ func load(overridePath string, bindEnv bool) (*Config, error) {
 	v.SetDefault("base_url", DefaultBaseURL)
 	if bindEnv {
 		_ = v.BindEnv("base_url", "CLANK_URL")
+		_ = v.BindEnv("token", "CLANK_TOKEN", "CLANK_API_KEY")
+		_ = v.BindEnv("team_id", "CLANK_TEAM_ID")
 	}
 	v.SetDefault("token", "")
 	v.SetDefault("team_id", "")

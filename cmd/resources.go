@@ -18,7 +18,11 @@ var resourcesCmd = &cobra.Command{
   clank resources ac84e200-6f84-4110-99ed-4188c5f97130 --output json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		svc, err := api.GetService(client, args[0])
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
+		svc, err := api.GetService(client, serviceID)
 		if err != nil {
 			return err
 		}
@@ -66,7 +70,6 @@ var resourcesSetCmd = &cobra.Command{
   clank resources set <service-id> --memory 2048
   clank resources set <service-id> --cpu 0.5 --memory 1024`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		serviceID := args[0]
 		cpuFlag := cmd.Flags().Lookup("cpu")
 		memFlag := cmd.Flags().Lookup("memory")
 		cpuChanged := cpuFlag.Changed
@@ -95,6 +98,10 @@ var resourcesSetCmd = &cobra.Command{
 		}
 
 		client := newClient()
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
 
 		// Fetch service to get server_id for capacity checks.
 		svc, err := api.GetService(client, serviceID)

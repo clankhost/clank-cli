@@ -21,9 +21,11 @@ const (
 	clankMaxDockerfilePathLen  = 500
 	clankMaxPreDeployCmdLen    = 500
 	clankMinMemoryMB           = 64
-	clankMaxMemoryMB           = 65536
+	clankMaxMemoryMB           = 8192
 	clankMinCPU                = 0.1
-	clankMaxCPU                = 64.0
+	clankMaxCPU                = 4.0
+	clankMinReplicas           = 1
+	clankMaxReplicas           = 10
 	clankMaxCronEntries        = 20
 	clankMaxCronNameLen        = 100
 	clankMaxCronScheduleLen    = 100
@@ -46,6 +48,7 @@ type ClankServiceConfig struct {
 	HealthCheckPath  *string `json:"health_check_path,omitempty"`
 	DockerfilePath   *string `json:"dockerfile_path,omitempty"`
 	PreDeployCommand *string `json:"pre_deploy_command,omitempty"`
+	Replicas         *int    `json:"replicas,omitempty"`
 }
 
 // ClankResourcesConfig holds validated [resources] settings from clank.toml.
@@ -278,6 +281,17 @@ func validateServiceSection(m map[string]any, out *ClankServiceConfig, errs *[]s
 			*errs = append(*errs, "clank.toml [service].port must be between 1 and 65535")
 		} else {
 			out.Port = &p
+		}
+	}
+
+	if v, ok := m["replicas"]; ok {
+		n, isInt := asStrictInt(v)
+		if !isInt {
+			*errs = append(*errs, "clank.toml [service].replicas must be an integer")
+		} else if n < clankMinReplicas || n > clankMaxReplicas {
+			*errs = append(*errs, fmt.Sprintf("clank.toml [service].replicas must be between %d and %d", clankMinReplicas, clankMaxReplicas))
+		} else {
+			out.Replicas = &n
 		}
 	}
 

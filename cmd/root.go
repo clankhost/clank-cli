@@ -1,8 +1,11 @@
 package cmd
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/clankhost/clank-cli/internal/api"
 	"github.com/clankhost/clank-cli/internal/config"
@@ -49,10 +52,53 @@ var rootCmd = &cobra.Command{
 // Execute runs the root command.
 func Execute() error {
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		printError(err)
 		return err
 	}
 	return nil
+}
+
+// exitError is an error that asks for a specific process exit code.
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e *exitError) Error() string { return e.msg }
+
+// ExitCode returns the process exit code for an error returned by Execute.
+func ExitCode(err error) int {
+	var e *exitError
+	if errors.As(err, &e) {
+		return e.code
+	}
+	if err != nil {
+		return 1
+	}
+	return 0
+}
+
+// printError writes err to stderr, as one JSON object with -o json so that
+// scripts and coding agents can branch on status_code and type. Stdout is
+// reserved for command results.
+func printError(err error) {
+	if !output.IsJSON() {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	body := struct {
+		Message    string `json:"message"`
+		StatusCode int    `json:"status_code,omitempty"`
+		Type       string `json:"type,omitempty"`
+		Hint       string `json:"hint,omitempty"`
+	}{Message: err.Error()}
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) {
+		body.StatusCode, body.Type, body.Hint = apiErr.StatusCode, apiErr.ErrorType, apiErr.Hint
+		body.Message = strings.TrimSuffix(body.Message, "\nHint: "+apiErr.Hint)
+	}
+	data, _ := json.Marshal(map[string]any{"error": body})
+	fmt.Fprintln(os.Stderr, string(data))
 }
 
 // skipConfigLoad returns true if the command doesn't need any config.

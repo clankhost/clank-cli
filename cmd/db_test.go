@@ -189,6 +189,8 @@ func TestDBShellOneShotByServiceName(t *testing.T) {
 				Truncated:  false,
 				DurationMS: 18,
 			})
+		case r.URL.Path == "/api/services": // older control plane: use the per-project fallback
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -244,6 +246,8 @@ func TestDBShellOneShotJSONOutput(t *testing.T) {
 				Truncated:  false,
 				DurationMS: 9,
 			})
+		case r.URL.Path == "/api/services": // older control plane: use the per-project fallback
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -291,6 +295,8 @@ func TestDBShellUnsupportedImageError(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/services/"+serviceID+"/exec":
 			execCalled = true
 			_ = json.NewEncoder(w).Encode(api.ExecResponse{ExitCode: 0, Stdout: "ok\n"})
+		case r.URL.Path == "/api/services": // older control plane: use the per-project fallback
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -358,6 +364,8 @@ func TestDBShellInteractiveREPL(t *testing.T) {
 				Stdout:     "OK\n",
 				DurationMS: 4,
 			})
+		case r.URL.Path == "/api/services": // older control plane: use the per-project fallback
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

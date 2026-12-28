@@ -266,9 +266,9 @@ func TestResourcesSetOversubscribedJSONOutputsValidJSON(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/services/svc-1":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/services/11111111-1111-4111-8111-111111111111":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":              "svc-1",
+				"id":              "11111111-1111-4111-8111-111111111111",
 				"server_id":       serverID,
 				"cpu_limit":       1.0,
 				"memory_limit_mb": 1024,
@@ -282,12 +282,12 @@ func TestResourcesSetOversubscribedJSONOutputsValidJSON(t *testing.T) {
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/servers/srv-1/services":
 			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{"id": "svc-1", "cpu_limit": 1.0, "memory_limit_mb": 1024},
+				{"id": "11111111-1111-4111-8111-111111111111", "cpu_limit": 1.0, "memory_limit_mb": 1024},
 				{"id": "svc-2", "cpu_limit": svcCPU, "memory_limit_mb": svcMem},
 			})
-		case r.Method == http.MethodPatch && r.URL.Path == "/api/services/svc-1":
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/services/11111111-1111-4111-8111-111111111111":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":              "svc-1",
+				"id":              "11111111-1111-4111-8111-111111111111",
 				"cpu_limit":       1.5,
 				"memory_limit_mb": 1024,
 			})
@@ -313,7 +313,7 @@ func TestResourcesSetOversubscribedJSONOutputsValidJSON(t *testing.T) {
 	_ = resourcesSetCmd.Flags().Set("cpu", "1.5")
 
 	stdout, stderr, err := captureStdIO(t, func() error {
-		return resourcesSetCmd.RunE(resourcesSetCmd, []string{"svc-1"})
+		return resourcesSetCmd.RunE(resourcesSetCmd, []string{"11111111-1111-4111-8111-111111111111"})
 	})
 	if err != nil {
 		t.Fatalf("resourcesSetCmd error: %v", err)

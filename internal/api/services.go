@@ -49,6 +49,7 @@ type Service struct {
 	ServerID               *string        `json:"server_id"`
 	RuntimeState           *RuntimeState  `json:"runtime_state,omitempty"`
 	HealthSummary          *HealthSummary `json:"health_summary,omitempty"`
+	IntrospectionData      map[string]any `json:"introspection_data,omitempty"`
 	CreatedAt              string         `json:"created_at"`
 	UpdatedAt              string         `json:"updated_at"`
 }
@@ -126,16 +127,21 @@ type CreateServiceRequest struct {
 	Branch         string `json:"branch,omitempty"`
 	DockerfilePath string `json:"dockerfile_path,omitempty"`
 	Port           int    `json:"port,omitempty"`
-	ServerID       string `json:"server_id,omitempty"`
+	// HealthCheckPath: nil lets the platform decide, "" auto-detects at deploy time.
+	HealthCheckPath *string `json:"health_check_path,omitempty"`
+	IsPublic        *bool   `json:"is_public,omitempty"`
+	ServerID        string  `json:"server_id,omitempty"`
 }
 
 // UpdateServiceRequest is the body for updating a service.
 type UpdateServiceRequest struct {
-	Name       *string `json:"name,omitempty"`
-	ServerID   *string `json:"server_id,omitempty"`
-	Port       *int    `json:"port,omitempty"`
-	Branch     *string `json:"branch,omitempty"`
-	AutoDeploy *bool   `json:"auto_deploy,omitempty"`
+	Name            *string `json:"name,omitempty"`
+	ServerID        *string `json:"server_id,omitempty"`
+	Port            *int    `json:"port,omitempty"`
+	HealthCheckPath *string `json:"health_check_path,omitempty"`
+	DockerfilePath  *string `json:"dockerfile_path,omitempty"`
+	Branch          *string `json:"branch,omitempty"`
+	AutoDeploy      *bool   `json:"auto_deploy,omitempty"`
 }
 
 // UpdateService updates a service's configuration.
@@ -154,6 +160,33 @@ func CreateService(c *Client, projectID string, req CreateServiceRequest) (*Serv
 		return nil, err
 	}
 	return &service, nil
+}
+
+// DefaultBranch asks the platform for a repository's default branch. It returns
+// an error when the platform could not read the repository.
+func DefaultBranch(c *Client, repoURL string) (string, error) {
+	var resp struct {
+		Branch   string `json:"branch"`
+		Detected bool   `json:"detected"`
+	}
+	if err := c.post("/api/github-app/default-branch", map[string]string{"repo_url": repoURL}, &resp); err != nil {
+		return "", err
+	}
+	if !resp.Detected || resp.Branch == "" {
+		return "", errors.New("default branch not detected")
+	}
+	return resp.Branch, nil
+}
+
+// DeploymentLogs returns the stored logs of a deployment, oldest first.
+func DeploymentLogs(c *Client, deploymentID string) ([]string, error) {
+	var resp struct {
+		Lines []string `json:"lines"`
+	}
+	if err := c.get(fmt.Sprintf("/api/deployments/%s/logs", deploymentID), &resp); err != nil {
+		return nil, err
+	}
+	return resp.Lines, nil
 }
 
 // DeleteService deletes a service by ID.

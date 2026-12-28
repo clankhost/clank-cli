@@ -163,6 +163,8 @@ func TestServicesRestartByNameWithWaitAndJSON(t *testing.T) {
 				ImageTag:    &img,
 				TriggeredBy: "redeploy",
 			})
+		case r.URL.Path == "/api/services": // older control plane: use the per-project fallback
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -286,6 +288,8 @@ func TestEnvSetProjectBatch(t *testing.T) {
 			created[sid][req.Key] = req.Value
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(api.EnvVar{ID: "new-" + req.Key, Key: req.Key, Value: req.Value})
+		case r.URL.Path == "/api/services": // older control plane: use the per-project fallback
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

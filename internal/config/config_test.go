@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -215,5 +216,29 @@ func TestConcurrentConfigUpdatesPreserveAllFieldsAndBreakStaleLock(t *testing.T)
 	}
 	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
 		t.Fatalf("lock file %s was not removed after unlock", lockPath)
+	}
+}
+
+func TestLoadReadsCredentialsFromEnv(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv("CLANK_API_KEY", "clank_key")
+	t.Setenv("CLANK_TEAM_ID", "team-1")
+	cfg, err := Load(path)
+	if err != nil || cfg.Token != "clank_key" || cfg.TeamID != "team-1" {
+		t.Fatalf("cfg = %+v, err = %v", cfg, err)
+	}
+	t.Setenv("CLANK_TOKEN", "clank_token")
+	if cfg, _ = Load(path); cfg.Token != "clank_token" {
+		t.Errorf("CLANK_TOKEN should win, got %q", cfg.Token)
+	}
+
+	// Saving other settings must not write the environment's key to disk.
+	SetConfigPath(path)
+	t.Cleanup(func() { SetConfigPath("") })
+	if err := SaveBaseURL("https://x.example"); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "clank_") {
+		t.Errorf("environment credential persisted: %s", data)
 	}
 }

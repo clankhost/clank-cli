@@ -1,190 +1,130 @@
+// Package initdetect makes a quick local guess at a project's framework and port.
+//
+// The platform's own detector (apps/api/app/infrastructure/build/repo_detector.py)
+// decides how the project is really built; keep the ports here in sync with it.
 package initdetect
 
 import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 )
 
-// ProjectType identifies the detected project type.
-type ProjectType int
-
-const (
-	Unknown ProjectType = iota
-	NodeSPA
-	NodeServer
-	PythonApp
-	StaticSite
-)
-
-// String returns a human-readable name for the project type.
-func (p ProjectType) String() string {
-	switch p {
-	case NodeSPA:
-		return "Node.js SPA"
-	case NodeServer:
-		return "Node.js Server"
-	case PythonApp:
-		return "Python"
-	case StaticSite:
-		return "Static Site"
-	default:
-		return "Unknown"
-	}
+// Result is a detected project. Framework is "" when nothing was recognised;
+// Port is 0 when it is not known.
+type Result struct {
+	Framework string
+	Port      int
 }
 
-// DetectionResult holds the results of project type detection.
-type DetectionResult struct {
-	Type            ProjectType
-	Name            string // from package.json "name" or directory name
-	Port            int    // 80 for SPA/static, 8080 for servers
-	HealthCheckPath string // "/" for SPA/static, "/health" for servers
-	BuildDir        string // "dist", "build", "out" — for SPA only
-	Framework       string // "vite", "next", "cra", "express", etc.
-}
-
-// packageJSON is a minimal representation of package.json.
 type packageJSON struct {
-	Name            string            `json:"name"`
 	Scripts         map[string]string `json:"scripts"`
 	Dependencies    map[string]string `json:"dependencies"`
 	DevDependencies map[string]string `json:"devDependencies"`
 }
 
 func (p *packageJSON) hasDep(name string) bool {
-	if _, ok := p.Dependencies[name]; ok {
-		return true
-	}
-	if _, ok := p.DevDependencies[name]; ok {
-		return true
-	}
-	return false
+	_, dep := p.Dependencies[name]
+	_, dev := p.DevDependencies[name]
+	return dep || dev
 }
 
-// Detect inspects a directory and determines the project type.
-// Mirrors the detection logic in apps/api/app/infrastructure/build/dockerfile_generator.py.
-func Detect(dir string) *DetectionResult {
-	// Default name from directory.
-	name := filepath.Base(dir)
+var (
+	exposeRe     = regexp.MustCompile(`(?mi)^\s*EXPOSE\s+(\d+)`)
+	portFlagRe   = regexp.MustCompile(`--port[= ](\d+)`)
+	nextExportRe = regexp.MustCompile(`output\s*[:=]\s*['"]export['"]`)
+)
 
-	// Try package.json first.
-	pkgPath := filepath.Join(dir, "package.json")
-	pkg := readPackageJSON(pkgPath)
-
-	if pkg != nil {
-		if pkg.Name != "" {
-			name = pkg.Name
+// Detect inspects dir. A Dockerfile wins, because the platform uses it as is.
+func Detect(dir string) Result {
+	if data, err := os.ReadFile(filepath.Join(dir, "Dockerfile")); err == nil {
+		// The last stage is the one that runs.
+		port := 0
+		if m := exposeRe.FindAllStringSubmatch(string(data), -1); m != nil {
+			port, _ = strconv.Atoi(m[len(m)-1][1])
 		}
-
-		// Check for SPA frameworks (most specific match first).
-		if result := detectNodeSPA(pkg, name); result != nil {
-			return result
-		}
-
-		// Check for Node server (has "start" script).
-		if _, ok := pkg.Scripts["start"]; ok {
-			framework := "node"
-			if pkg.hasDep("express") {
-				framework = "express"
-			} else if pkg.hasDep("fastify") {
-				framework = "fastify"
-			} else if pkg.hasDep("koa") {
-				framework = "koa"
-			}
-			return &DetectionResult{
-				Type:            NodeServer,
-				Name:            name,
-				Port:            8080,
-				HealthCheckPath: "/health",
-				Framework:       framework,
-			}
+		return Result{"dockerfile", port}
+	}
+	if pkg := readPackageJSON(filepath.Join(dir, "package.json")); pkg != nil {
+		if r := detectNode(dir, pkg); r.Framework != "" {
+			return r
 		}
 	}
-
-	// Check for Python project.
-	if fileExists(filepath.Join(dir, "requirements.txt")) || fileExists(filepath.Join(dir, "pyproject.toml")) {
-		framework := "python"
-		if fileExists(filepath.Join(dir, "requirements.txt")) {
-			data, _ := os.ReadFile(filepath.Join(dir, "requirements.txt"))
-			content := string(data)
-			if contains(content, "fastapi") {
-				framework = "fastapi"
-			} else if contains(content, "flask") {
-				framework = "flask"
-			} else if contains(content, "django") {
-				framework = "django"
-			}
-		}
-		return &DetectionResult{
-			Type:            PythonApp,
-			Name:            name,
-			Port:            8080,
-			HealthCheckPath: "/health",
-			Framework:       framework,
+	for _, name := range []string{"requirements.txt", "pyproject.toml"} {
+		if data, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+			return Result{pythonFramework(string(data)), 8080}
 		}
 	}
-
-	// Check for static site (index.html in root).
-	if fileExists(filepath.Join(dir, "index.html")) {
-		return &DetectionResult{
-			Type:            StaticSite,
-			Name:            name,
-			Port:            80,
-			HealthCheckPath: "/",
-			Framework:       "static",
+	for _, m := range []struct{ file, framework string }{
+		{"go.mod", "go"}, {"Cargo.toml", "rust"}, {"Gemfile", "ruby"},
+	} {
+		if exists(filepath.Join(dir, m.file)) {
+			// The port depends on the framework, so leave it to the platform.
+			return Result{m.framework, 0}
 		}
 	}
-
-	return &DetectionResult{
-		Type:            Unknown,
-		Name:            name,
-		Port:            8080,
-		HealthCheckPath: "/health",
+	if exists(filepath.Join(dir, "index.html")) {
+		return Result{"static", 80}
 	}
+	return Result{}
 }
 
-func detectNodeSPA(pkg *packageJSON, name string) *DetectionResult {
-	spaMarkers := []string{"vite", "next", "@vitejs/plugin-react", "react-scripts", "@vue/cli-service", "nuxt"}
-	isSPA := false
-	for _, marker := range spaMarkers {
-		if pkg.hasDep(marker) {
-			isSPA = true
-			break
+func detectNode(dir string, pkg *packageJSON) Result {
+	_, hasBuild := pkg.Scripts["build"]
+	start, hasStart := pkg.Scripts["start"]
+
+	if hasBuild {
+		switch {
+		case pkg.hasDep("next"):
+			for _, name := range []string{"next.config.js", "next.config.mjs", "next.config.ts"} {
+				if data, err := os.ReadFile(filepath.Join(dir, name)); err == nil && nextExportRe.Match(data) {
+					return Result{"nextjs-static", 80}
+				}
+			}
+			return Result{"nextjs", 3000}
+		case pkg.hasDep("nuxt"):
+			return Result{"nuxt", 3000}
+		case pkg.hasDep("vite"), pkg.hasDep("@vitejs/plugin-react"):
+			return Result{"vite", 80}
+		case pkg.hasDep("react-scripts"):
+			return Result{"cra", 80}
+		case pkg.hasDep("@vue/cli-service"):
+			return Result{"vue-cli", 80}
 		}
 	}
-	if !isSPA {
-		return nil
+	if hasStart {
+		for _, name := range []string{"express", "fastify", "koa"} {
+			if pkg.hasDep(name) {
+				return Result{name, nodePort(start)}
+			}
+		}
+		return Result{"node", nodePort(start)}
 	}
+	return Result{}
+}
 
-	// Must have a "build" script.
-	if _, ok := pkg.Scripts["build"]; !ok {
-		return nil
+func nodePort(startScript string) int {
+	if m := portFlagRe.FindStringSubmatch(startScript); m != nil {
+		port, _ := strconv.Atoi(m[1])
+		return port
 	}
-
-	// Determine build output directory and framework.
-	buildDir := "dist" // Vite, Vue CLI default
-	framework := "vite"
-
-	if pkg.hasDep("next") {
-		buildDir = "out"
-		framework = "next"
-	} else if pkg.hasDep("react-scripts") {
-		buildDir = "build"
-		framework = "cra"
-	} else if pkg.hasDep("@vue/cli-service") {
-		framework = "vue-cli"
-	} else if pkg.hasDep("nuxt") {
-		framework = "nuxt"
+	if strings.Contains(startScript, "3000") {
+		return 3000
 	}
+	return 8080
+}
 
-	return &DetectionResult{
-		Type:            NodeSPA,
-		Name:            name,
-		Port:            80,
-		HealthCheckPath: "/",
-		BuildDir:        buildDir,
-		Framework:       framework,
+func pythonFramework(deps string) string {
+	deps = strings.ToLower(deps)
+	for _, name := range []string{"fastapi", "flask", "django"} {
+		if strings.Contains(deps, name) {
+			return name
+		}
 	}
+	return "python"
 }
 
 func readPackageJSON(path string) *packageJSON {
@@ -193,26 +133,13 @@ func readPackageJSON(path string) *packageJSON {
 		return nil
 	}
 	var pkg packageJSON
-	if err := json.Unmarshal(data, &pkg); err != nil {
+	if json.Unmarshal(data, &pkg) != nil {
 		return nil
 	}
 	return &pkg
 }
 
-func fileExists(path string) bool {
+func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-func contains(s, substr string) bool {
-	return len(s) > 0 && len(substr) > 0 && (len(s) >= len(substr)) && (s != "" && substr != "") && (indexOf(s, substr) >= 0)
-}
-
-func indexOf(s, substr string) int {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return i
-		}
-	}
-	return -1
 }

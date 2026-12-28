@@ -22,7 +22,11 @@ var deploymentsListCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		deployments, err := api.ListDeployments(client, args[0])
+		serviceID, err := resolveServiceID(client, args[0])
+		if err != nil {
+			return err
+		}
+		deployments, err := api.ListDeployments(client, serviceID)
 		if err != nil {
 			return err
 		}
