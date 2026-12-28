@@ -131,6 +131,8 @@ type CreateServiceRequest struct {
 	HealthCheckPath *string `json:"health_check_path,omitempty"`
 	IsPublic        *bool   `json:"is_public,omitempty"`
 	ServerID        string  `json:"server_id,omitempty"`
+	// UploadSource: the source comes from UploadSource instead of a repo.
+	UploadSource bool `json:"upload_source,omitempty"`
 }
 
 // UpdateServiceRequest is the body for updating a service.

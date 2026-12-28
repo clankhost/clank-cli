@@ -167,6 +167,25 @@ func (c *Client) do(method, path string, body any, result any) error {
 	return c.doContext(context.Background(), method, path, body, result)
 }
 
+// setHeaders adds the headers every JSON API request needs.
+func (c *Client) setHeaders(req *http.Request) {
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+
+	// Auth: API keys use Authorization header; sessions use cookie.
+	if c.Token != "" {
+		if strings.HasPrefix(c.Token, "clank_") {
+			req.Header.Set("Authorization", "Bearer "+c.Token)
+		} else {
+			req.Header.Set("Cookie", "clank_session="+c.Token)
+		}
+	}
+
+	if c.TeamID != "" {
+		req.Header.Set("X-Team-Id", c.TeamID)
+	}
+}
+
 // doContext performs a context-bound HTTP request and decodes the JSON response.
 func (c *Client) doContext(ctx context.Context, method, path string, body any, result any) error {
 	url := c.BaseURL + path
@@ -185,21 +204,7 @@ func (c *Client) doContext(ctx context.Context, method, path string, body any, r
 		return fmt.Errorf("creating request: %w", err)
 	}
 
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Requested-With", "XMLHttpRequest")
-
-	// Auth: API keys use Authorization header; sessions use cookie.
-	if c.Token != "" {
-		if strings.HasPrefix(c.Token, "clank_") {
-			req.Header.Set("Authorization", "Bearer "+c.Token)
-		} else {
-			req.Header.Set("Cookie", "clank_session="+c.Token)
-		}
-	}
-
-	if c.TeamID != "" {
-		req.Header.Set("X-Team-Id", c.TeamID)
-	}
+	c.setHeaders(req)
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {

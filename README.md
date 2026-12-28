@@ -61,7 +61,8 @@ clank logs <service-id>
 | `clank open <service-id>` | Open service URL in browser |
 | `clank whoami` | Current user info |
 | `clank config get/set` | CLI configuration |
-| `clank init` | Initialize a new project from current directory |
+| `clank ship` | Deploy the current folder and print its URL |
+| `clank init` | Detect the project type and write `clank.toml` |
 | `clank skill install/uninstall` | Install the Claude Code skill |
 | `clank update` | Self-update the CLI |
 

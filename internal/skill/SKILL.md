@@ -27,25 +27,36 @@ Examples:
 
 ## Deploy This Project
 
-1. **Prepare**: run `clank init` in the app's directory. It detects the framework, writes `clank.toml`, and fails if Clank cannot build the project. It never writes a Dockerfile, and one is usually not needed.
-   - The app must listen on `0.0.0.0` and on the port in `clank.toml`. Clank does not set `PORT` for a Dockerfile you supply.
-2. **Push**: Clank builds from the Git remote, not from local files. Ask before committing or pushing.
-3. **Find a project and server**: `clank projects list -o json` and `clank servers list -o json`. Ask the user if more than one server fits. Create a project with `clank projects create "Name" -o json`.
-4. **Create the service** (skip if `clank services list --project <project> -o json` already shows it):
-   ```bash
-   clank services create --project <project> --name web --repo owner/repo --server <server> -o json
-   ```
-   Leave out `--port` and `--health-check-path` unless you know them; Clank detects both.
-5. **Set env vars before deploying**: look for names in `.env.example` and the code. Ask the user for values you do not have.
-   ```bash
-   clank env set web -f .env --secret
-   ```
-6. **Deploy and wait**:
-   ```bash
-   clank deploy web --wait -o json
-   ```
-   Exit code 0 means live, 1 failed, 2 timed out.
-7. **Get the URL and check it**: `clank open web --print`, then request it. If there is no URL, run `clank endpoints create web`.
+`clank ship` uploads the current folder, builds it on the user's server and prints the live URL. Nothing needs to be committed or pushed, and no Dockerfile is needed. The first run creates the project and service; later runs reuse them through `.clank/link.json`.
+
+1. **Check first**, in the app's folder: `clank ship --plan -o json`. It changes nothing.
+   - `ready: false` means something in `needs` is blocking. Fix items marked `"who": "agent"` yourself; ask the user about `"who": "human"`, all in one message.
+   - `ENV_NOT_SET` does not block. Ask the user for values the app needs, have them in a `.env` file, and pass `--env-file .env`.
+2. **Deploy**: `clank ship -o json`. Exit code 0 means live, 1 failed, 2 timed out.
+   - `.env`, `*.pem` and `*.key` files are never uploaded. They are listed in `skipped_secrets`.
+3. **Report** the `url`. If `verified` is false, say so and pass on the `note`.
+4. **If it fails**, read `error_message` and `log_tail`, fix the cause, and run it again. The previous version stays live. The error on stderr has a `type`:
+
+| `type` | What to do |
+|---|---|
+| `BUILD_FAILED` | Fix the code or add a Dockerfile. |
+| `HEALTH_CHECK_FAILED` | The app must listen on `0.0.0.0`, on the port in `clank.toml`. Clank does not set `PORT` for a Dockerfile you supply. |
+| `CHOOSE_SERVER` | Ask the user which server, then pass `--server`. |
+| `NO_SERVER`, `SERVER_OFFLINE`, `SERVER_NOT_RESPONDING` | The user must connect or start a server. |
+| `SERVICE_NOT_UPLOADED` | That service builds from a Git repo. Use `clank deploy`, or pass `--name` for a separate one. |
+
+### Deploy from a Git repo instead
+
+Use this when the user wants deploys on every push (GitHub only), or the service already builds from a repo. Ask before committing or pushing.
+
+```bash
+clank services create --project <project> --name web --repo owner/repo --server <server> -o json
+clank env set web -f .env --secret
+clank deploy web --wait -o json
+clank open web --print
+```
+
+Leave out `--port` and `--health-check-path` unless you know them; Clank detects both.
 
 ### When a deploy fails
 

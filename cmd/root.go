@@ -66,6 +66,23 @@ type exitError struct {
 
 func (e *exitError) Error() string { return e.msg }
 
+// codedError is an error with a stable type that scripts and agents can branch
+// on, and optionally the next step to take.
+type codedError struct {
+	exitError
+	errType string
+	hint    string
+}
+
+func (e *codedError) Error() string {
+	if e.hint == "" {
+		return e.msg
+	}
+	return e.msg + "\nHint: " + e.hint
+}
+
+func (e *codedError) Unwrap() error { return &e.exitError }
+
 // ExitCode returns the process exit code for an error returned by Execute.
 func ExitCode(err error) int {
 	var e *exitError
@@ -96,6 +113,10 @@ func printError(err error) {
 	if errors.As(err, &apiErr) {
 		body.StatusCode, body.Type, body.Hint = apiErr.StatusCode, apiErr.ErrorType, apiErr.Hint
 		body.Message = strings.TrimSuffix(body.Message, "\nHint: "+apiErr.Hint)
+	}
+	var coded *codedError
+	if errors.As(err, &coded) {
+		body.Message, body.Type, body.Hint = coded.msg, coded.errType, coded.hint
 	}
 	data, _ := json.Marshal(map[string]any{"error": body})
 	fmt.Fprintln(os.Stderr, string(data))
