@@ -182,6 +182,7 @@ func TestRefreshSkill(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("SUDO_USER", "")
 	path := filepath.Join(home, ".claude", "skills", "clank", "SKILL.md")
 
 	refreshSkill("no-such-binary")

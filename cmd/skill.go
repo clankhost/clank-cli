@@ -24,7 +24,8 @@ This writes the /clank skill to ~/.claude/skills/clank/SKILL.md so it's
 available across all your projects. After installing, you can use /clank
 in Claude Code to manage your Clank platform.
 
-'clank update' keeps it current, unless you have edited it.`,
+'clank update' refreshes the global skill, unless you have edited it.
+After updating with sudo or Homebrew, run this again.`,
 	Example: `  clank skill install
   clank skill install --project    # Install to current project only`,
 	RunE: func(cmd *cobra.Command, args []string) error {

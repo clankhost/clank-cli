@@ -259,6 +259,11 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 // old skill, so the new binary writes it. A skill that differs from the old one
 // may have been edited, so it is left alone.
 func refreshSkill(exePath string) {
+	if os.Getenv("SUDO_USER") != "" {
+		// Running as root, whose home is not where the user's skill is.
+		fmt.Println("If you use the /clank skill for Claude Code, refresh it without sudo: clank skill install")
+		return
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return
