@@ -11,7 +11,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/clankhost/clank-cli/internal/skill"
 )
 
 func generateTestSigningKey(t *testing.T) (*ecdsa.PrivateKey, []byte) {
@@ -169,5 +175,48 @@ func TestFetchAndVerifySignature(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 		})
+	}
+}
+
+func TestRefreshSkill(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := filepath.Join(home, ".claude", "skills", "clank", "SKILL.md")
+
+	refreshSkill("no-such-binary")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("a skill that was never installed must not be added")
+	}
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(s string) {
+		if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A stand-in for the new binary, which records that it was asked to install.
+	exe := filepath.Join(home, "clank.cmd")
+	script := "@echo %* > \"" + filepath.Join(home, "ran") + "\"\r\n"
+	if runtime.GOOS != "windows" {
+		script = "#!/bin/sh\necho \"$@\" > '" + filepath.Join(home, "ran") + "'\n"
+	}
+	if err := os.WriteFile(exe, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	write("my own version")
+	refreshSkill(exe)
+	if _, err := os.Stat(filepath.Join(home, "ran")); err == nil {
+		t.Fatal("an edited skill must be left alone")
+	}
+
+	write(skill.Content)
+	refreshSkill(exe)
+	ran, err := os.ReadFile(filepath.Join(home, "ran"))
+	if err != nil || strings.TrimSpace(string(ran)) != "skill install" {
+		t.Fatalf("ran = %q, %v", ran, err)
 	}
 }

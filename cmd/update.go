@@ -16,11 +16,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/clankhost/clank-cli/internal/skill"
 	"github.com/spf13/cobra"
 )
 
@@ -249,7 +251,27 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 
 	fmt.Println("done")
 	fmt.Printf("Updated to v%s\n", latest)
+	refreshSkill(exePath)
 	return nil
+}
+
+// refreshSkill updates an installed /clank skill. This process still holds the
+// old skill, so the new binary writes it. A skill that differs from the old one
+// may have been edited, so it is left alone.
+func refreshSkill(exePath string) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	installed, err := os.ReadFile(filepath.Join(home, ".claude", "skills", "clank", "SKILL.md"))
+	if err != nil {
+		return // Not installed.
+	}
+	if string(installed) == skill.Content && exec.Command(exePath, "skill", "install").Run() == nil {
+		fmt.Println("Updated the /clank skill for Claude Code")
+		return
+	}
+	fmt.Println("Your /clank skill for Claude Code may be out of date. To replace it, run: clank skill install")
 }
 
 // parseChecksumForArchive finds the exact SHA-256 checksum entry for archiveName
