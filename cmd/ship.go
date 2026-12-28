@@ -196,9 +196,20 @@ func (p *shipPlan) findTargets(client *api.Client, project, name, server string)
 	folder := shipName(filepath.Base(p.Directory))
 
 	// Calling the API first turns a missing login into its own clear error.
+	me, err := api.Me(client)
+	if err != nil {
+		return err
+	}
 	projects, err := api.ListProjects(client)
 	if err != nil {
 		return err
+	}
+	if me.AccessKey != nil && me.AccessKey.AccessLevel == "read" {
+		p.need(shipNeed{
+			Code: "READ_ONLY_KEY", Who: "human", Blocking: true,
+			Message: "This access key can only view its project.",
+			Fix:     "Ask for a key that can deploy.",
+		})
 	}
 
 	var existing *api.Service
@@ -233,10 +244,6 @@ func (p *shipPlan) findTargets(client *api.Client, project, name, server string)
 		}
 		if !p.Project.Exists {
 			// A limited key cannot create a project, but it already has one.
-			me, err := api.Me(client)
-			if err != nil {
-				return err
-			}
 			if me.AccessKey != nil && len(projects) == 1 {
 				if project == "" {
 					p.Project = shipTarget{ID: projects[0].ID, Name: projects[0].Name, Exists: true}

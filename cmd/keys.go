@@ -101,6 +101,8 @@ var keysListCmd = &cobra.Command{
 			project, expires, used := "all", "never", "never"
 			if k.ProjectName != nil {
 				project = *k.ProjectName
+			} else if k.AccessLevel != "full" {
+				project = "deleted"
 			}
 			if k.ExpiresAt != nil {
 				expires = output.TimeUntil(*k.ExpiresAt)
@@ -120,6 +122,9 @@ var keysRevokeCmd = &cobra.Command{
 	Short: "Stop an access key from working",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if strings.TrimSpace(args[0]) == "" {
+			return fmt.Errorf("access key ID is required")
+		}
 		client := newClient()
 		keys, err := api.ListAccessKeys(client)
 		if err != nil {

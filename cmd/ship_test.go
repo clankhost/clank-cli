@@ -249,6 +249,15 @@ func TestShipWithLimitedKeyUsesItsProject(t *testing.T) {
 	if plan.Ready || len(plan.Needs) != 1 || plan.Needs[0].Code != "PROJECT_NOT_ALLOWED" {
 		t.Errorf("plan = %+v", plan)
 	}
+
+	resetFlags(shipCmd.Flags())
+	_ = shipCmd.Flags().Set("plan", "true")
+	f.key.AccessLevel = "read"
+	plan = shipPlan{}
+	_ = runShipJSON(t, dir, &plan)
+	if plan.Ready || len(plan.Needs) != 1 || plan.Needs[0].Code != "READ_ONLY_KEY" {
+		t.Errorf("plan = %+v", plan)
+	}
 }
 
 func TestShipEnvFile(t *testing.T) {
