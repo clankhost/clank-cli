@@ -278,3 +278,15 @@ func SaveTeamID(teamID string) error {
 		cfg.TeamID = teamID
 	})
 }
+
+// ClearLogin removes the saved token and team, and returns what was saved
+// before, ignoring environment variables.
+func ClearLogin() (Config, error) {
+	var saved Config
+	err := updateConfig(func(cfg *Config) {
+		saved = *cfg
+		cfg.Token = ""
+		cfg.TeamID = ""
+	})
+	return saved, err
+}

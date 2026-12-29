@@ -103,6 +103,11 @@ func Me(c *Client) (*UserResponse, error) {
 	return &user, nil
 }
 
+// Logout ends the client's session on the server.
+func Logout(c *Client) error {
+	return c.post("/api/auth/logout", nil, nil)
+}
+
 // DeviceCodeResponse is the response from POST /api/auth/device/code.
 type DeviceCodeResponse struct {
 	DeviceCode      string `json:"device_code"`
