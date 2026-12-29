@@ -42,7 +42,11 @@ func captureStdout(t *testing.T, fn func() error) (string, error) {
 // resetCommandFlags resets all flag values and Changed states on a cobra command.
 func resetFlags(fs *pflag.FlagSet) {
 	fs.VisitAll(func(f *pflag.Flag) {
-		_ = f.Value.Set(f.DefValue)
+		if list, ok := f.Value.(pflag.SliceValue); ok {
+			_ = list.Replace(nil) // Set would add to the list
+		} else {
+			_ = f.Value.Set(f.DefValue)
+		}
 		f.Changed = false
 	})
 }

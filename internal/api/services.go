@@ -23,6 +23,12 @@ type HealthSummary struct {
 	SummaryState string  `json:"summary_state"`
 }
 
+// VolumeMount is a named volume that keeps a folder across deployments.
+type VolumeMount struct {
+	Name      string `json:"name"`
+	MountPath string `json:"mount_path"`
+}
+
 // Service represents a Clank service.
 type Service struct {
 	ID                     string         `json:"id"`
@@ -43,6 +49,7 @@ type Service struct {
 	DeployTimeoutS         int            `json:"deploy_timeout_s"`
 	CPULimit               float64        `json:"cpu_limit"`
 	MemoryLimitMB          int            `json:"memory_limit_mb"`
+	VolumeMounts           []VolumeMount  `json:"volume_mounts"`
 	CurrentDeploymentID    *string        `json:"current_deployment_id"`
 	LatestDeploymentStatus *string        `json:"latest_deployment_status"`
 	AutoDeploy             bool           `json:"auto_deploy"`
@@ -144,6 +151,8 @@ type UpdateServiceRequest struct {
 	DockerfilePath  *string `json:"dockerfile_path,omitempty"`
 	Branch          *string `json:"branch,omitempty"`
 	AutoDeploy      *bool   `json:"auto_deploy,omitempty"`
+	// VolumeMounts replaces the whole list; leave it empty to change nothing.
+	VolumeMounts []VolumeMount `json:"volume_mounts,omitempty"`
 }
 
 // UpdateService updates a service's configuration.

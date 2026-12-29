@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,11 +35,16 @@ Files ignored by .gitignore are not uploaded. Neither are files that look like
 secrets (.env, *.pem, *.key), even when committed; pass --env-file to set
 environment variables from a .env file.
 
+Each deployment starts with a fresh copy of the app. If it saves files or a
+SQLite database, keep that folder with --volume, such as --volume /app/data.
+It stays set for later deployments.
+
 --plan shows what would happen and what is missing, and changes nothing.
 
 Exit codes: 0 live, 1 failed, 2 timed out.`,
 	Example: `  clank ship --plan -o json
   clank ship
+  clank ship --volume /app/data
   clank ship --name api --project shop --server home --env-file .env`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runShip,
@@ -74,11 +81,15 @@ type shipPlan struct {
 	Server    shipTarget `json:"server"`
 	Files     int        `json:"files"`
 	Bytes     int64      `json:"bytes"`
+	Volumes   []string   `json:"volumes"` // folders kept across deployments
 	Skipped   []string   `json:"skipped_secrets"`
 	Needs     []shipNeed `json:"needs"`
 
-	bundle *bundle.Bundle
-	vars   []api.EnvVarCreateRequest
+	mounts     []api.VolumeMount // already on the service
+	newVolumes []string
+	limitedKey bool
+	bundle     *bundle.Bundle
+	vars       []api.EnvVarCreateRequest
 }
 
 type shipResult struct {
@@ -149,7 +160,7 @@ func say(format string, args ...any) {
 // buildShipPlan works out the whole deploy without changing anything.
 func buildShipPlan(cmd *cobra.Command, client *api.Client, dir string) (*shipPlan, error) {
 	flag := func(name string) string { v, _ := cmd.Flags().GetString(name); return strings.TrimSpace(v) }
-	p := &shipPlan{Ready: true, Directory: dir, Skipped: []string{}, Needs: []shipNeed{}}
+	p := &shipPlan{Ready: true, Directory: dir, Volumes: []string{}, Skipped: []string{}, Needs: []shipNeed{}}
 
 	p.Framework = initdetect.Detect(dir).Framework
 	if p.Framework == "" {
@@ -179,6 +190,8 @@ func buildShipPlan(cmd *cobra.Command, client *api.Client, dir string) (*shipPla
 	if err := p.findTargets(client, flag("project"), flag("name"), flag("server")); err != nil {
 		return nil, err
 	}
+	volumes, _ := cmd.Flags().GetStringArray("volume")
+	p.planVolumes(volumes)
 
 	if path := flag("env-file"); path != "" {
 		if p.vars, err = parseEnvFile(path); err != nil {
@@ -204,6 +217,7 @@ func (p *shipPlan) findTargets(client *api.Client, project, name, server string)
 	if err != nil {
 		return err
 	}
+	p.limitedKey = me.AccessKey != nil
 	if me.AccessKey != nil && me.AccessKey.AccessLevel == "read" {
 		p.need(shipNeed{
 			Code: "READ_ONLY_KEY", Who: "human", Blocking: true,
@@ -271,6 +285,7 @@ func (p *shipPlan) findTargets(client *api.Client, project, name, server string)
 
 	if existing != nil {
 		p.Service = shipTarget{ID: existing.ID, Name: existing.Name, Exists: true}
+		p.mounts = existing.VolumeMounts
 		if !existing.UsesUploadedSource() {
 			p.need(shipNeed{
 				Code: "SERVICE_NOT_UPLOADED", Who: "agent", Blocking: true,
@@ -281,6 +296,60 @@ func (p *shipPlan) findTargets(client *api.Client, project, name, server string)
 	}
 	return p.findServer(client, existing, server)
 }
+
+// planVolumes adds the --volume folders to the ones the service already keeps.
+func (p *shipPlan) planVolumes(wanted []string) {
+	for _, m := range p.mounts {
+		p.Volumes = append(p.Volumes, m.MountPath)
+	}
+	for _, raw := range wanted {
+		raw = strings.TrimSpace(raw)
+		folder := path.Clean(raw)
+		switch {
+		case !strings.HasPrefix(raw, "/") || strings.Contains(raw, ":"):
+			p.need(shipNeed{
+				Code: "INVALID_VOLUME", Who: "agent", Blocking: true,
+				Message: fmt.Sprintf("--volume %q is not a full path inside the container.", raw),
+				Fix:     "Use a path such as /app/data. In Git Bash on Windows, write //app/data.",
+			})
+		case folder == "/" || folder == "/app":
+			p.need(shipNeed{
+				Code: "INVALID_VOLUME", Who: "agent", Blocking: true,
+				Message: fmt.Sprintf("--volume %s would also keep the app's old code.", folder),
+				Fix:     "Save data in its own folder, such as /app/data, and pass that.",
+			})
+		case !slices.Contains(p.Volumes, folder):
+			p.Volumes = append(p.Volumes, folder)
+			p.newVolumes = append(p.newVolumes, folder)
+		}
+	}
+	if len(p.newVolumes) > 0 && p.limitedKey {
+		p.need(shipNeed{
+			Code: "VOLUME_NOT_ALLOWED", Who: "human", Blocking: true,
+			Message: "This access key cannot add storage to a service.",
+			Fix:     "Ask the user to add " + strings.Join(p.newVolumes, ", ") + " under Persistent Storage in the service's settings, or to run this with their own login.",
+		})
+	}
+}
+
+// addVolumes returns the service's volumes with the new folders added. The
+// service ID in the name keeps a new service from picking up the data of a
+// deleted one that had the same name.
+func addVolumes(serviceID string, mounts []api.VolumeMount, folders []string) []api.VolumeMount {
+	mounts = slices.Clone(mounts)
+	for _, folder := range folders {
+		base := "clank-" + serviceID + "-" + strings.Trim(volumeNameUnsafe.ReplaceAllString(folder, "-"), "-.")
+		name := base[:min(len(base), 200)]
+		for n := 2; slices.ContainsFunc(mounts, func(m api.VolumeMount) bool { return m.Name == name }); n++ {
+			name = fmt.Sprintf("%s-%d", base[:min(len(base), 200)], n)
+		}
+		mounts = append(mounts, api.VolumeMount{Name: name, MountPath: folder})
+	}
+	return mounts
+}
+
+// Everything outside this set becomes "-", including dots, so ".." cannot occur.
+var volumeNameUnsafe = regexp.MustCompile(`[^a-zA-Z0-9_]+`)
 
 func (p *shipPlan) findServer(client *api.Client, existing *api.Service, server string) error {
 	servers, err := api.ListServers(client)
@@ -424,6 +493,14 @@ func ship(cmd *cobra.Command, client *api.Client, p *shipPlan) error {
 	// Saved before anything can fail, so a retry reuses the service.
 	if err := writeShipLink(p.Directory, shipLink{client.BaseURL, p.Service.ID}); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: could not save .clank/link.json: %v\n", err)
+	}
+
+	if len(p.newVolumes) > 0 {
+		mounts := addVolumes(p.Service.ID, p.mounts, p.newVolumes)
+		if _, err := api.UpdateService(client, p.Service.ID, api.UpdateServiceRequest{VolumeMounts: mounts}); err != nil {
+			return fmt.Errorf("could not keep %s across deployments: %w", strings.Join(p.newVolumes, ", "), err)
+		}
+		say("Keeping %s across deployments\n", strings.Join(p.newVolumes, ", "))
 	}
 
 	if len(p.vars) > 0 {
@@ -638,6 +715,9 @@ func printShipPlan(p *shipPlan) {
 	}
 	fmt.Printf("Folder:   %s (%s)\n", p.Directory, firstNonEmpty(p.Framework, "unknown"))
 	fmt.Printf("Project:  %s\nService:  %s\nServer:   %s\n", state(p.Project), state(p.Service), state(p.Server))
+	if len(p.Volumes) > 0 {
+		fmt.Printf("Kept:     %s\n", strings.Join(p.Volumes, ", "))
+	}
 	fmt.Printf("Upload:   %d files, %s\n", p.Files, formatBytes(p.Bytes))
 	for _, name := range p.Skipped {
 		fmt.Printf("  not uploaded, looks like a secret: %s\n", name)
@@ -660,6 +740,7 @@ func init() {
 	shipCmd.Flags().String("name", "", "service name (default: the folder name)")
 	shipCmd.Flags().String("server", "", "server name or ID (default: the only connected server)")
 	shipCmd.Flags().String("env-file", "", "set environment variables from this file, as secrets")
+	shipCmd.Flags().StringArray("volume", nil, "keep this folder across deployments, such as /app/data (repeatable)")
 	shipCmd.Flags().Int("timeout", 900, "seconds to wait for the deployment")
 	rootCmd.AddCommand(shipCmd)
 }

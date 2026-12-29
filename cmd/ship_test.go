@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,6 +92,11 @@ func (f *fakeClank) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"detail":"Service not found"}`, 404)
 			return
 		}
+		reply(f.service)
+	case "PATCH " + svcPath:
+		var req api.UpdateServiceRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.service.VolumeMounts = req.VolumeMounts
 		reply(f.service)
 	case "POST " + svcPath + "/source":
 		f.readUpload(r)
@@ -257,6 +263,81 @@ func TestShipWithLimitedKeyUsesItsProject(t *testing.T) {
 	_ = runShipJSON(t, dir, &plan)
 	if plan.Ready || len(plan.Needs) != 1 || plan.Needs[0].Code != "READ_ONLY_KEY" {
 		t.Errorf("plan = %+v", plan)
+	}
+}
+
+func TestShipVolume(t *testing.T) {
+	f := newFakeClank(t)
+	dir := shipProject(t, nil)
+	_ = shipCmd.Flags().Set("volume", "/app/data/")
+	if err := runShipJSON(t, dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []api.VolumeMount{{Name: "clank-" + shipSvcID + "-app-data", MountPath: "/app/data"}}
+	if !slices.Equal(f.service.VolumeMounts, want) {
+		t.Fatalf("volumes = %+v, want %+v", f.service.VolumeMounts, want)
+	}
+	patch := slices.Index(f.calls, "PATCH /api/services/"+shipSvcID)
+	if deploy := slices.Index(f.calls, "POST /api/services/"+shipSvcID+"/deploy"); patch < 0 || patch > deploy {
+		t.Errorf("the volume was not set before the deploy: %v", f.calls)
+	}
+
+	// Asking again, or not at all, leaves it as it is. A new folder is added.
+	for _, tc := range []struct {
+		volumes []string
+		patched bool
+		count   int
+	}{{nil, false, 1}, {[]string{"/app/data"}, false, 1}, {[]string{"/app/uploads"}, true, 2}} {
+		resetFlags(shipCmd.Flags())
+		for _, v := range tc.volumes {
+			_ = shipCmd.Flags().Set("volume", v)
+		}
+		f.calls = nil
+		if err := runShipJSON(t, dir, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(f.calls, "PATCH /api/services/"+shipSvcID); got != tc.patched || len(f.service.VolumeMounts) != tc.count {
+			t.Errorf("--volume %v: patched=%v volumes=%+v", tc.volumes, got, f.service.VolumeMounts)
+		}
+	}
+	if f.service.VolumeMounts[0] != want[0] {
+		t.Errorf("the first volume changed: %+v", f.service.VolumeMounts)
+	}
+}
+
+func TestShipVolumeProblems(t *testing.T) {
+	f := newFakeClank(t)
+	dir := shipProject(t, nil)
+	plan := func(volume string) shipPlan {
+		resetFlags(shipCmd.Flags())
+		_ = shipCmd.Flags().Set("plan", "true")
+		_ = shipCmd.Flags().Set("volume", volume)
+		var p shipPlan
+		_ = runShipJSON(t, dir, &p)
+		return p
+	}
+	for _, v := range []string{"data", "C:/Program Files/Git/app/data", "/", "/app", "/app/", "/app/../app"} {
+		if p := plan(v); p.Ready || len(p.Needs) != 1 || p.Needs[0].Code != "INVALID_VOLUME" {
+			t.Errorf("--volume %s: plan = %+v", v, p)
+		}
+	}
+	if p := plan("/app/data"); !p.Ready || !slices.Equal(p.Volumes, []string{"/app/data"}) {
+		t.Errorf("plan = %+v", p)
+	}
+	f.projects = []api.Project{{ID: shipProjID, Name: "shop", Slug: "shop"}}
+	f.key = &api.KeyLimits{ProjectID: shipProjID, AccessLevel: "deploy"}
+	if p := plan("/app/data"); p.Ready || p.Needs[0].Code != "VOLUME_NOT_ALLOWED" {
+		t.Errorf("plan = %+v", p)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("--plan changed something: %v", f.calls)
+	}
+}
+
+func TestAddVolumesNamesAreUnique(t *testing.T) {
+	got := addVolumes("id", nil, []string{"/a/b", "/a-b"})
+	if got[0].Name != "clank-id-a-b" || got[1].Name != "clank-id-a-b-2" {
+		t.Errorf("volumes = %+v", got)
 	}
 }
 

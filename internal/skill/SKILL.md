@@ -33,6 +33,24 @@ Deploy to and manage the Clank PaaS platform. All operations use the `clank` CLI
 | `NO_SERVER`, `SERVER_OFFLINE`, `SERVER_NOT_RESPONDING` | The user must connect or start a server. |
 | `SERVICE_NOT_UPLOADED` | That service builds from a Git repo. Use `clank deploy`, or pass `--name` for a separate one. |
 
+### If the app saves data
+
+Each deployment starts with a fresh copy of the app, so anything it wrote is gone unless you keep it. Choose before writing the app:
+
+- **Files or SQLite** (the simplest, and enough for most small apps): write to one folder of its own, `/app/data`, and create the folder at startup. Deploy with `clank ship --volume /app/data -o json`. Later runs remember it. Never use `/app` itself. In Git Bash on Windows, write `//app/data`.
+- **Postgres, MySQL, MongoDB or Redis**: put this in `stack.toml` and run `clank up <project> -f stack.toml --server <server> --deploy`:
+
+  ```toml
+  [project]
+  name = "<project>"
+
+  [[databases]]
+  name = "app-db"
+  engine = "postgres" # or mysql, mongo, redis
+  ```
+
+  Then put `DATABASE_URL=${{app-db.DATABASE_URL}}` in the `.env` file and deploy with `clank ship --project <project> --env-file .env -o json`. The others are `MYSQL_URL`, `MONGO_URL` and `REDIS_URL`. The database has no TLS and is only reachable inside the project.
+
 ### Deploy from a Git repo instead
 
 Use this when the user wants deploys on every push (GitHub only), or the service already builds from a repo. Ask before committing or pushing.
