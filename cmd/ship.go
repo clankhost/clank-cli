@@ -304,7 +304,7 @@ func (p *shipPlan) findTargets(client *api.Client, project, name, server string)
 // service. The server enforces the limits, so an answer it cannot give here is
 // not an error.
 func (p *shipPlan) checkPlanLimits(client *api.Client) {
-	if p.Service.Exists {
+	if p.Service.Exists || p.limitedKey { // a limited key may not read the plan
 		return
 	}
 	plan, err := api.GetPlanUsage(client)
