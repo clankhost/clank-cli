@@ -1,6 +1,6 @@
 ---
 name: clank
-description: Deploy a project to Clank and manage Clank — projects, services, deploys, logs, env vars, endpoints, domains, databases, backups, servers. Use when the user wants to deploy, ship or host something on Clank, or asks about something running there.
+description: Deploy a project to Clank and manage Clank — projects, services, deploys, logs, env vars, endpoints, domains, databases, backups, servers. Use when the user wants to deploy, ship or host something on Clank, secure a server or connect it to Clank, or asks about something running there.
 ---
 
 # /clank
@@ -30,7 +30,7 @@ Deploy to and manage the Clank PaaS platform. All operations use the `clank` CLI
 | `BUILD_FAILED` | Fix the code or add a Dockerfile. |
 | `HEALTH_CHECK_FAILED` | The app must listen on `0.0.0.0`, on the port in `clank.toml`. Clank sets `PORT` only for Node.js servers it builds without a Dockerfile. |
 | `CHOOSE_SERVER` | Ask the user which server, then pass `--server`. |
-| `NO_SERVER` | Ask the user for a Linux server that `ssh` can reach. With their OK, run `clank servers add <name> --ssh <user@server>`; it installs Docker and the Clank agent there as root. |
+| `NO_SERVER` | Ask the user for a Linux server that `ssh` can reach, then follow Set Up a Server. |
 | `SERVER_OFFLINE`, `SERVER_NOT_RESPONDING` | The user must start the server or its agent. |
 | `PLAN_LIMIT` | The plan has no room for another project or service. Show the user the message and let them choose. Never delete anything to make room without asking. |
 | `SERVICE_NOT_UPLOADED` | That service builds from a Git repo. Use `clank deploy`, or pass `--name` for a separate one. |
@@ -78,6 +78,34 @@ Leave out `--port` and `--health-check-path` unless you know them; Clank detects
 | Health check failed with 404 | Run `clank services update web --health-check-path ""` to let Clank find a path. |
 | Repository not found | The user must connect the repo in the dashboard under Settings > Integrations. |
 | Works, then crashes | Check `clank logs web` for a missing env var. |
+
+## Set Up a Server
+
+When the user wants a server secured ("lock down", "harden") or connected to Clank. You need a Linux server `ssh` can reach with a key, such as `root@203.0.113.10`. Never ask for a password or a private key.
+
+1. **Look first.** This changes nothing:
+
+   ```bash
+   ssh root@<server> "curl -fsSL https://docs.clank.host/secure-server.sh | sh -s -- check"
+   ```
+
+2. **Show the plan and wait for a yes**, in a few short lines: automatic security updates, a new `deploy` login with the same SSH key and passwordless sudo, no passwords or root over SSH, and a firewall that leaves only SSH, 80 and 443 open. Ask about anything under `Other open ports`. If the user only wants it connected, skip to step 5.
+3. **Apply.** SSH and the firewall go back by themselves after 5 minutes unless you confirm, so do step 4 right away. Add `--allow <port>` for each port to keep open.
+
+   ```bash
+   ssh root@<server> "curl -fsSL https://docs.clank.host/secure-server.sh | sh -s -- apply"
+   ```
+
+4. **Confirm from a new login.** This proves nobody is locked out. If it fails, do not work around it: the settings go back on their own.
+
+   ```bash
+   ssh -o ControlPath=none deploy@<server> "curl -fsSL https://docs.clank.host/secure-server.sh | sudo -n sh -s -- confirm"
+   ```
+
+5. **Connect it**: `clank servers add <name> --ssh deploy@<server>`. It installs Docker if it is missing and finishes when the server is online.
+6. **Report** what changed and the new login (`ssh deploy@<server>`).
+
+If the user logs in as someone other than root, run every step as that user with `sudo -n sh`; they keep that login. The script only supports Ubuntu and Debian and prints `STOPPED:` with the reason when it will not go on. Never reboot, or remove users, keys or packages, without asking.
 
 ## Everything Else
 
