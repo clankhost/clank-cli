@@ -30,7 +30,8 @@ Deploy to and manage the Clank PaaS platform. All operations use the `clank` CLI
 | `BUILD_FAILED` | Fix the code or add a Dockerfile. |
 | `HEALTH_CHECK_FAILED` | The app must listen on `0.0.0.0`, on the port in `clank.toml`. Clank sets `PORT` only for Node.js servers it builds without a Dockerfile. |
 | `CHOOSE_SERVER` | Ask the user which server, then pass `--server`. |
-| `NO_SERVER`, `SERVER_OFFLINE`, `SERVER_NOT_RESPONDING` | The user must connect or start a server. |
+| `NO_SERVER` | Ask the user for a Linux server that `ssh` can reach. With their OK, run `clank servers add <name> --ssh <user@server>`; it installs Docker and the Clank agent there as root. |
+| `SERVER_OFFLINE`, `SERVER_NOT_RESPONDING` | The user must start the server or its agent. |
 | `PLAN_LIMIT` | The plan has no room for another project or service. Show the user the message and let them choose. Never delete anything to make room without asking. |
 | `SERVICE_NOT_UPLOADED` | That service builds from a Git repo. Use `clank deploy`, or pass `--name` for a separate one. |
 

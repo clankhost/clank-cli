@@ -69,10 +69,24 @@ type serverAddOutput struct {
 
 var serversAddCmd = &cobra.Command{
 	Use:   "add <name>",
-	Short: "Add a new server and get enrollment token",
-	Args:  cobra.ExactArgs(1),
+	Short: "Connect a new server",
+	Long: `Connect a new server to Clank.
+
+With --ssh, Clank installs its agent on the server for you, over your own SSH
+connection, and waits until the server is online. Sign in as root or as a user
+who can use sudo without a password. Host names from your SSH config work, and
+ssh://user@host:port sets another port.
+
+Without --ssh, it prints a command to run on the server yourself.`,
+	Example: `  clank servers add my-server --ssh root@203.0.113.10
+  clank servers add my-server`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
+		if cmd.Flags().Changed("ssh") {
+			target, _ := cmd.Flags().GetString("ssh")
+			return addServerOverSSH(client, args[0], target)
+		}
 		token, err := api.CreateServer(client, args[0])
 		if err != nil {
 			return err
@@ -198,6 +212,7 @@ var serversCleanupCmd = &cobra.Command{
 
 func init() {
 	serversCmd.AddCommand(serversListCmd)
+	serversAddCmd.Flags().String("ssh", "", "install the agent over SSH on this server, such as root@203.0.113.10")
 	serversCmd.AddCommand(serversAddCmd)
 	serversCmd.AddCommand(serversRemoveCmd)
 	serversCleanupCmd.Flags().Bool("dry-run", false, "preview reclaimable Docker artifacts without removing anything")

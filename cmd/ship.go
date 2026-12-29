@@ -460,7 +460,7 @@ func (p *shipPlan) findServer(client *api.Client, existing *api.Service, server 
 	case server == "" && len(online) == 0:
 		fix := "Start the agent on one of your servers; see 'clank servers list'."
 		if len(servers) == 0 {
-			fix = "Run 'clank servers add <name>', then run the command it prints on that server."
+			fix = "Run 'clank servers add <name> --ssh <user@server>' to connect one."
 		}
 		p.need(shipNeed{Code: "NO_SERVER", Who: "human", Blocking: true, Message: "No connected server.", Fix: fix})
 		return nil

@@ -10,6 +10,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -223,6 +224,13 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 
 	// Write new binary to a safely created temp file next to current binary
 	newPath, err := writeTempBinary(filepath.Dir(exePath), binaryData)
+	if errors.Is(err, os.ErrPermission) {
+		hint := "Run 'sudo clank update'"
+		if goos == "windows" {
+			hint = "Run 'clank update' in a terminal opened as administrator"
+		}
+		return fmt.Errorf("clank is installed in %s, which you cannot change. %s", filepath.Dir(exePath), hint)
+	}
 	if err != nil {
 		return fmt.Errorf("writing new binary: %w", err)
 	}
