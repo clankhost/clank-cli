@@ -191,6 +191,7 @@ func buildShipPlan(cmd *cobra.Command, client *api.Client, dir string) (*shipPla
 	if err := p.findTargets(client, flag("project"), flag("name"), flag("server")); err != nil {
 		return nil, err
 	}
+	p.checkPlanLimits(client)
 	volumes, _ := cmd.Flags().GetStringArray("volume")
 	p.planVolumes(volumes)
 
@@ -297,6 +298,33 @@ func (p *shipPlan) findTargets(client *api.Client, project, name, server string)
 		}
 	}
 	return p.findServer(client, existing, server)
+}
+
+// checkPlanLimits warns when the team's plan has no room for a new project or
+// service. The server enforces the limits, so an answer it cannot give here is
+// not an error.
+func (p *shipPlan) checkPlanLimits(client *api.Client) {
+	if p.Service.Exists {
+		return
+	}
+	plan, err := api.GetPlanUsage(client)
+	if err != nil {
+		return
+	}
+	full := func(what, reuse string, used int, limit *int) {
+		if limit == nil || used < *limit {
+			return
+		}
+		p.need(shipNeed{
+			Code: "PLAN_LIMIT", Who: "human", Blocking: true,
+			Message: fmt.Sprintf("This team already uses %d of the %d %s on its plan.", used, *limit, what),
+			Fix:     "Ask the user to upgrade the plan or delete something they no longer need, or pass " + reuse + ".",
+		})
+	}
+	if !p.Project.Exists {
+		full("projects", "--project to use an existing project", plan.Usage.Projects, plan.Limits.MaxProjects)
+	}
+	full("services", "--project and --name to update an existing service", plan.Usage.Services, plan.Limits.MaxServices)
 }
 
 // planVolumes adds the --volume folders to the ones the service already keeps.

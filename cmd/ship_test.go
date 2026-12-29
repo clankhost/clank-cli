@@ -27,6 +27,7 @@ const (
 
 // fakeClank is a small in-memory Clank API.
 type fakeClank struct {
+	plan     *api.PlanUsage
 	t        *testing.T
 	servers  []api.Server
 	projects []api.Project
@@ -67,6 +68,12 @@ func (f *fakeClank) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404) // an API without a home page still counts as live
 	case "GET /api/auth/me":
 		reply(api.UserResponse{ID: "u1", AccessKey: f.key})
+	case "GET /api/billing":
+		if f.plan == nil {
+			http.Error(w, `{"detail":"not found"}`, 404)
+			return
+		}
+		reply(f.plan)
 	case "GET /api/projects":
 		reply(f.projects)
 	case "POST /api/projects":
@@ -357,6 +364,36 @@ func TestShipVolumeOnAnExistingService(t *testing.T) {
 	f.service.VolumeMounts = []api.VolumeMount{{Name: "mine", MountPath: "/app/data/"}}
 	if p := plan(); !p.Ready || !slices.Equal(p.Volumes, []string{"/app/data"}) {
 		t.Errorf("same folder with a trailing slash: plan = %+v", p)
+	}
+}
+
+func TestShipPlanLimits(t *testing.T) {
+	f := newFakeClank(t)
+	dir := shipProject(t, nil)
+	plan := func(projects, services int) shipPlan {
+		resetFlags(shipCmd.Flags())
+		_ = shipCmd.Flags().Set("plan", "true")
+		two, three := 2, 3
+		f.plan = &api.PlanUsage{}
+		f.plan.Limits.MaxProjects, f.plan.Limits.MaxServices = &two, &three
+		f.plan.Usage.Projects, f.plan.Usage.Services = projects, services
+		var p shipPlan
+		_ = runShipJSON(t, dir, &p)
+		return p
+	}
+	if p := plan(1, 2); !p.Ready {
+		t.Errorf("room for one more: plan = %+v", p)
+	}
+	if p := plan(2, 3); p.Ready || len(p.Needs) != 2 || p.Needs[0].Code != "PLAN_LIMIT" {
+		t.Errorf("both full: plan = %+v", p)
+	}
+	f.projects = []api.Project{{ID: shipProjID, Name: shipName(filepath.Base(dir)), Slug: "x"}}
+	if p := plan(2, 2); !p.Ready {
+		t.Errorf("the project exists already: plan = %+v", p)
+	}
+	f.service = f.newService(shipName(filepath.Base(dir)))
+	if p := plan(2, 3); !p.Ready {
+		t.Errorf("the service exists already: plan = %+v", p)
 	}
 }
 
