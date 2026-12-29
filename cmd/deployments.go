@@ -52,7 +52,7 @@ var deploymentsListCmd = &cobra.Command{
 				sha = s
 			}
 			rows[i] = []string{
-				output.ShortID(d.ID),
+				d.ID, // in full, because the commands that take it need all of it
 				output.StatusColor(d.Status),
 				d.TriggeredBy,
 				sha,

@@ -140,7 +140,7 @@ func skipConfigLoad(cmd *cobra.Command) bool {
 func needsBaseURL(cmd *cobra.Command) bool {
 	// Commands that work without a base URL.
 	switch cmd.Name() {
-	case "init":
+	case "init", "logout":
 		return false
 	}
 	// All config and skill subcommands work without a base URL.

@@ -49,6 +49,28 @@ func CreateAccessKey(c *Client, req CreateAccessKeyRequest) (*AccessKey, error) 
 	return &key, nil
 }
 
+// RevokeLoginKey revokes the client's own key if a browser login created it,
+// and reports whether it did. Other keys may be in use elsewhere.
+func RevokeLoginKey(c *Client) (bool, error) {
+	if !strings.HasPrefix(c.Token, "clank_") {
+		return false, nil
+	}
+	keys, err := ListAccessKeys(c)
+	if err != nil {
+		return false, err
+	}
+	var own []AccessKey
+	for _, k := range keys {
+		if k.KeyPrefix != "" && strings.HasPrefix(c.Token, k.KeyPrefix) {
+			own = append(own, k)
+		}
+	}
+	if len(own) != 1 || own[0].Name != "CLI login" {
+		return false, nil
+	}
+	return true, RevokeAccessKey(c, own[0].ID)
+}
+
 // RevokeAccessKey stops a key from working.
 func RevokeAccessKey(c *Client, id string) error {
 	return c.delete(fmt.Sprintf("/api/auth/api-keys/%s", id))
