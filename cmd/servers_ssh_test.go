@@ -1,11 +1,12 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -42,8 +43,9 @@ func TestAddServerOverSSH(t *testing.T) {
 		{name: "no ssh", target: "root@h", check: exec.ErrNotFound, want: "ssh is not installed"},
 		{name: "sudo needs a password", target: "me@h", check: sshExit(t, sshNoRoot), want: "cannot use sudo"},
 		{name: "already connected", target: "root@h", check: sshExit(t, sshConnected), want: "already connected"},
-		{name: "install fails", target: "root@h", install: errors.New("exit 1"), statuses: []string{"pending"}, want: "did not finish", created: true, deleted: true},
-		{name: "install reports failure but the agent connected", target: "root@h", install: errors.New("exit 1"), statuses: []string{"online"}, created: true},
+		{name: "install fails", target: "root@h", install: sshExit(t, sshNotEnrolled), statuses: []string{"pending"}, want: "did not finish", created: true, deleted: true},
+		{name: "connection drops but the agent connects", target: "root@h", install: sshExit(t, 255), statuses: []string{"pending", "online"}, created: true},
+		{name: "enrolled but the service fails", target: "root@h", install: sshExit(t, 1), statuses: []string{"pending"}, want: "has not come online", created: true},
 		{name: "never online", target: "root@h", statuses: []string{"pending"}, want: "has not come online", created: true},
 	}
 	for _, tt := range tests {
@@ -66,11 +68,11 @@ func TestAddServerOverSSH(t *testing.T) {
 			prevRun, prevTimeout := runSSH, serverOnlineTimeout
 			t.Cleanup(func() { runSSH, serverOnlineTimeout = prevRun, prevTimeout })
 			serverOnlineTimeout = 50 * time.Millisecond
-			runSSH = func(target, script string, _ io.Writer) error {
+			runSSH = func(_ context.Context, target, script string, _ io.Writer) error {
 				if target != tt.target {
 					t.Errorf("target = %q", target)
 				}
-				if script == install {
+				if script == installScript(install) {
 					return tt.install
 				}
 				return tt.check
@@ -92,5 +94,29 @@ func TestAddServerOverSSH(t *testing.T) {
 				t.Error("the token was printed")
 			}
 		})
+	}
+}
+
+// The scripts run in a real shell, with the file they look for moved to a temp folder.
+func TestInstallScriptNoticesAFailedDownload(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	config := filepath.ToSlash(filepath.Join(t.TempDir(), "config.yaml"))
+	run := func(command string) int {
+		script := strings.ReplaceAll(installScript(command), "/etc/clank-agent/config.yaml", config)
+		c := exec.Command(sh)
+		c.Stdin = strings.NewReader(strings.ReplaceAll(script, "sudo -n", "") + "\n")
+		return exitCode(c.Run())
+	}
+	if got := run("false | sh"); got != sshNotEnrolled {
+		t.Errorf("failed download: exit %d", got)
+	}
+	if got := run("echo 'touch " + config + "; exit 3' | sh"); got != 3 {
+		t.Errorf("enrolled, then failed: exit %d", got)
+	}
+	if got := run("true | sh"); got != 0 {
+		t.Errorf("enrolled: exit %d", got)
 	}
 }
