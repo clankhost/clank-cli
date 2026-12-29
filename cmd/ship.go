@@ -321,11 +321,16 @@ func (p *shipPlan) checkPlanLimits(client *api.Client) {
 			Fix:     "Ask the user to upgrade the plan or delete something they no longer need, or pass " + reuse + ".",
 		})
 	}
+	// Services first: a plain ship reports one problem, and another project
+	// would not make room for a service.
+	full("services", "--project and --name to update an existing service", plan.Usage.Services, plan.Limits.MaxServices)
 	if !p.Project.Exists {
 		full("projects", "--project to use an existing project", plan.Usage.Projects, plan.Limits.MaxProjects)
 	}
-	full("services", "--project and --name to update an existing service", plan.Usage.Services, plan.Limits.MaxServices)
 }
+
+// maxVolumes is the most volumes the API accepts for one service.
+const maxVolumes = 10
 
 // planVolumes adds the --volume folders to the ones the service already keeps.
 func (p *shipPlan) planVolumes(wanted []string) {
@@ -358,6 +363,13 @@ func (p *shipPlan) planVolumes(wanted []string) {
 			p.Volumes = append(p.Volumes, folder)
 			p.newVolumes = append(p.newVolumes, folder)
 		}
+	}
+	if len(p.newVolumes) > 0 && len(p.Volumes) > maxVolumes {
+		p.need(shipNeed{
+			Code: "INVALID_VOLUME", Who: "agent", Blocking: true,
+			Message: fmt.Sprintf("That makes %d volumes, and a service can have %d.", len(p.Volumes), maxVolumes),
+			Fix:     "Keep data in fewer folders. One volume also covers the folders inside it.",
+		})
 	}
 	if len(p.newVolumes) > 0 && p.replicas > 1 {
 		p.need(shipNeed{

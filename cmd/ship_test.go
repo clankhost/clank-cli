@@ -365,6 +365,13 @@ func TestShipVolumeOnAnExistingService(t *testing.T) {
 	if p := plan(); !p.Ready || !slices.Equal(p.Volumes, []string{"/app/data"}) {
 		t.Errorf("same folder with a trailing slash: plan = %+v", p)
 	}
+	f.service.VolumeMounts = nil
+	for i := range maxVolumes {
+		f.service.VolumeMounts = append(f.service.VolumeMounts, api.VolumeMount{MountPath: fmt.Sprintf("/app/d%d", i)})
+	}
+	if p := plan(); p.Ready || len(p.Needs) != 1 || p.Needs[0].Code != "INVALID_VOLUME" {
+		t.Errorf("one volume too many: plan = %+v", p)
+	}
 }
 
 func TestShipPlanLimits(t *testing.T) {
@@ -384,7 +391,7 @@ func TestShipPlanLimits(t *testing.T) {
 	if p := plan(1, 2); !p.Ready {
 		t.Errorf("room for one more: plan = %+v", p)
 	}
-	if p := plan(2, 3); p.Ready || len(p.Needs) != 2 || p.Needs[0].Code != "PLAN_LIMIT" {
+	if p := plan(2, 3); p.Ready || len(p.Needs) != 2 || p.Needs[0].Code != "PLAN_LIMIT" || !strings.Contains(p.Needs[0].Message, "services") {
 		t.Errorf("both full: plan = %+v", p)
 	}
 	f.projects = []api.Project{{ID: shipProjID, Name: shipName(filepath.Base(dir)), Slug: "x"}}
