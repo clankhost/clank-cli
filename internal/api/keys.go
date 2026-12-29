@@ -68,7 +68,10 @@ func RevokeLoginKey(c *Client) (bool, error) {
 	if len(own) != 1 || own[0].Name != "CLI login" {
 		return false, nil
 	}
-	return true, RevokeAccessKey(c, own[0].ID)
+	if err := RevokeAccessKey(c, own[0].ID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // RevokeAccessKey stops a key from working.
