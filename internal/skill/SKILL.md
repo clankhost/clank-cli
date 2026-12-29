@@ -82,4 +82,5 @@ With `-o json`, results go to stdout and errors go to stderr as `{"error": {"mes
 - Never print secret values unless the user asks to see them.
 - Ask before deleting anything, and before `clank env reveal`.
 - Create an access key only when the user asks, and prefer `clank keys create --project <project>` over `--full`.
+- For a private Docker image, ask the user to run `clank registries add <registry> --username <name>` themselves. Never ask for the token in chat.
 - An offline server is one whose agent lost its connection. The user must check that machine.
