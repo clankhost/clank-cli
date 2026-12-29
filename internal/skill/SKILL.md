@@ -81,7 +81,7 @@ Leave out `--port` and `--health-check-path` unless you know them; Clank detects
 
 ## Set Up a Server
 
-When the user wants a server secured ("lock down", "harden") or connected to Clank. You need a Linux server `ssh` can reach with a key, such as `root@203.0.113.10`. Never ask for a password or a private key.
+When the user wants a server secured ("lock down", "harden") or connected to Clank. You need a Linux server `ssh` can reach with a key, such as `root@203.0.113.10`. Never ask for a password or a private key. Every script step that worked prints a last line starting with `OK:`. Without it, the step failed, whatever the exit code; `STOPPED:` gives the reason.
 
 1. **Look first.** This changes nothing:
 
@@ -89,8 +89,8 @@ When the user wants a server secured ("lock down", "harden") or connected to Cla
    ssh root@<server> "curl -fsSL https://docs.clank.host/secure-server.sh | sh -s -- check"
    ```
 
-2. **Show the plan and wait for a yes**, in a few short lines: automatic security updates, a new `deploy` login with the same SSH key and passwordless sudo, no passwords or root over SSH, and a firewall that leaves only SSH, 80 and 443 open. Ask about anything under `Other open ports`. If the user only wants it connected, skip to step 5.
-3. **Apply.** SSH and the firewall go back by themselves after 5 minutes unless you confirm, so do step 4 right away. Add `--allow <port>` for each port to keep open.
+2. **Show the plan, then stop and wait for a yes**, even if the user already asked you to lock it down. In a few short lines: automatic security updates, a new `deploy` login with the same SSH key and passwordless sudo, no passwords or root over SSH, and a firewall that opens only SSH, 80 and 443. Ask about anything under `Other open ports`, and what to call the server in Clank if that is not clear.
+3. **Apply.** SSH and the firewall go back by themselves after 5 minutes unless you confirm, so do step 4 right away. Add `--allow <port>` for each other port to keep open, `--close-others` to close the rest, or `--no-web` if 80 and 443 should stay closed.
 
    ```bash
    ssh root@<server> "curl -fsSL https://docs.clank.host/secure-server.sh | sh -s -- apply"
@@ -102,10 +102,10 @@ When the user wants a server secured ("lock down", "harden") or connected to Cla
    ssh -o ControlPath=none deploy@<server> "curl -fsSL https://docs.clank.host/secure-server.sh | sudo -n sh -s -- confirm"
    ```
 
-5. **Connect it**: `clank servers add <name> --ssh deploy@<server>`. It installs Docker if it is missing and finishes when the server is online.
+5. **Connect it**, unless the user only asked to secure it: `clank servers add <name> --ssh deploy@<server>`. It installs Docker if it is missing and finishes when the server is online.
 6. **Report** what changed and the new login (`ssh deploy@<server>`).
 
-If the user logs in as someone other than root, run every step as that user with `sudo -n sh`; they keep that login. The script only supports Ubuntu and Debian and prints `STOPPED:` with the reason when it will not go on. Never reboot, or remove users, keys or packages, without asking.
+If the user only wants the server connected, do only step 5, with the login that works now. If they log in as someone other than root, run every step as that user with `sudo -n sh`; they keep that login and no `deploy` is created. The script supports Ubuntu and Debian. Never reboot, or remove users, keys or packages, without asking.
 
 ## Everything Else
 
