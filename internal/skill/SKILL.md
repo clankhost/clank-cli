@@ -38,7 +38,7 @@ Deploy to and manage the Clank PaaS platform. All operations use the `clank` CLI
 Each deployment starts with a fresh copy of the app, so anything it wrote is gone unless you keep it. Choose before writing the app:
 
 - **Files or SQLite** (the simplest, and enough for most small apps): write to one folder of its own, `/app/data`, and create the folder at startup. Deploy with `clank ship --volume /app/data -o json`. Later runs remember it. Never use `/app` itself. In Git Bash on Windows, write `//app/data`.
-- **Postgres, MySQL, MongoDB or Redis**: put this in `stack.toml` and run `clank up <project> -f stack.toml --server <server> --deploy`:
+- **Postgres, MySQL, MongoDB or Redis**: put this in `stack.toml`, create the project if it is new (`clank projects create <project>`), and run `clank up <project> -f stack.toml --server <server> --deploy`:
 
   ```toml
   [project]

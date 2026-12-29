@@ -87,6 +87,7 @@ type shipPlan struct {
 
 	mounts     []api.VolumeMount // already on the service
 	newVolumes []string
+	replicas   int
 	limitedKey bool
 	bundle     *bundle.Bundle
 	vars       []api.EnvVarCreateRequest
@@ -286,6 +287,7 @@ func (p *shipPlan) findTargets(client *api.Client, project, name, server string)
 	if existing != nil {
 		p.Service = shipTarget{ID: existing.ID, Name: existing.Name, Exists: true}
 		p.mounts = existing.VolumeMounts
+		p.replicas = existing.Replicas
 		if !existing.UsesUploadedSource() {
 			p.need(shipNeed{
 				Code: "SERVICE_NOT_UPLOADED", Who: "agent", Blocking: true,
@@ -300,13 +302,13 @@ func (p *shipPlan) findTargets(client *api.Client, project, name, server string)
 // planVolumes adds the --volume folders to the ones the service already keeps.
 func (p *shipPlan) planVolumes(wanted []string) {
 	for _, m := range p.mounts {
-		p.Volumes = append(p.Volumes, m.MountPath)
+		p.Volumes = append(p.Volumes, path.Clean(m.MountPath))
 	}
 	for _, raw := range wanted {
 		raw = strings.TrimSpace(raw)
 		folder := path.Clean(raw)
 		switch {
-		case !strings.HasPrefix(raw, "/") || strings.Contains(raw, ":"):
+		case !strings.HasPrefix(raw, "/") || strings.ContainsAny(raw, ":\\"):
 			p.need(shipNeed{
 				Code: "INVALID_VOLUME", Who: "agent", Blocking: true,
 				Message: fmt.Sprintf("--volume %q is not a full path inside the container.", raw),
@@ -318,10 +320,23 @@ func (p *shipPlan) planVolumes(wanted []string) {
 				Message: fmt.Sprintf("--volume %s would also keep the app's old code.", folder),
 				Fix:     "Save data in its own folder, such as /app/data, and pass that.",
 			})
+		case systemFolder.MatchString(folder):
+			p.need(shipNeed{
+				Code: "INVALID_VOLUME", Who: "agent", Blocking: true,
+				Message: fmt.Sprintf("--volume %s is a system folder.", folder),
+				Fix:     "Save data in the app's own folder, such as /app/data, and pass that.",
+			})
 		case !slices.Contains(p.Volumes, folder):
 			p.Volumes = append(p.Volumes, folder)
 			p.newVolumes = append(p.newVolumes, folder)
 		}
+	}
+	if len(p.newVolumes) > 0 && p.replicas > 1 {
+		p.need(shipNeed{
+			Code: "VOLUME_NOT_ALLOWED", Who: "human", Blocking: true,
+			Message: fmt.Sprintf("This service runs %d copies, and a service that keeps data can only run one.", p.replicas),
+			Fix:     "Ask the user to set it to one copy, or save the data in a database.",
+		})
 	}
 	if len(p.newVolumes) > 0 && p.limitedKey {
 		p.need(shipNeed{
@@ -334,11 +349,12 @@ func (p *shipPlan) planVolumes(wanted []string) {
 
 // addVolumes returns the service's volumes with the new folders added. The
 // service ID in the name keeps a new service from picking up the data of a
-// deleted one that had the same name.
+// deleted one that had the same name. "vol" keeps the ID away from the
+// server's reserved names, such as "clank-ca".
 func addVolumes(serviceID string, mounts []api.VolumeMount, folders []string) []api.VolumeMount {
 	mounts = slices.Clone(mounts)
 	for _, folder := range folders {
-		base := "clank-" + serviceID + "-" + strings.Trim(volumeNameUnsafe.ReplaceAllString(folder, "-"), "-.")
+		base := "clank-vol-" + serviceID + "-" + strings.Trim(volumeNameUnsafe.ReplaceAllString(folder, "-"), "-.")
 		name := base[:min(len(base), 200)]
 		for n := 2; slices.ContainsFunc(mounts, func(m api.VolumeMount) bool { return m.Name == name }); n++ {
 			name = fmt.Sprintf("%s-%d", base[:min(len(base), 200)], n)
@@ -347,6 +363,9 @@ func addVolumes(serviceID string, mounts []api.VolumeMount, folders []string) []
 	}
 	return mounts
 }
+
+// The server refuses volumes in these folders.
+var systemFolder = regexp.MustCompile(`^/(var/run|proc|sys|dev|etc|root|boot|lib|sbin|bin)(/|$)`)
 
 // Everything outside this set becomes "-", including dots, so ".." cannot occur.
 var volumeNameUnsafe = regexp.MustCompile(`[^a-zA-Z0-9_]+`)

@@ -273,7 +273,7 @@ func TestShipVolume(t *testing.T) {
 	if err := runShipJSON(t, dir, nil); err != nil {
 		t.Fatal(err)
 	}
-	want := []api.VolumeMount{{Name: "clank-" + shipSvcID + "-app-data", MountPath: "/app/data"}}
+	want := []api.VolumeMount{{Name: "clank-vol-" + shipSvcID + "-app-data", MountPath: "/app/data"}}
 	if !slices.Equal(f.service.VolumeMounts, want) {
 		t.Fatalf("volumes = %+v, want %+v", f.service.VolumeMounts, want)
 	}
@@ -316,7 +316,7 @@ func TestShipVolumeProblems(t *testing.T) {
 		_ = runShipJSON(t, dir, &p)
 		return p
 	}
-	for _, v := range []string{"data", "C:/Program Files/Git/app/data", "/", "/app", "/app/", "/app/../app"} {
+	for _, v := range []string{"data", "C:/Program Files/Git/app/data", "/", "/app", "/app/", "/app/../app", `/app\data`, "/etc/shop", "/root"} {
 		if p := plan(v); p.Ready || len(p.Needs) != 1 || p.Needs[0].Code != "INVALID_VOLUME" {
 			t.Errorf("--volume %s: plan = %+v", v, p)
 		}
@@ -334,9 +334,35 @@ func TestShipVolumeProblems(t *testing.T) {
 	}
 }
 
+func TestShipVolumeOnAnExistingService(t *testing.T) {
+	f := newFakeClank(t)
+	dir := shipProject(t, nil)
+	if err := runShipJSON(t, dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	plan := func() shipPlan {
+		resetFlags(shipCmd.Flags())
+		_ = shipCmd.Flags().Set("plan", "true")
+		_ = shipCmd.Flags().Set("volume", "/app/data")
+		var p shipPlan
+		_ = runShipJSON(t, dir, &p)
+		return p
+	}
+
+	f.service.Replicas = 2
+	if p := plan(); p.Ready || len(p.Needs) != 1 || p.Needs[0].Code != "VOLUME_NOT_ALLOWED" {
+		t.Errorf("two copies: plan = %+v", p)
+	}
+	f.service.Replicas = 1
+	f.service.VolumeMounts = []api.VolumeMount{{Name: "mine", MountPath: "/app/data/"}}
+	if p := plan(); !p.Ready || !slices.Equal(p.Volumes, []string{"/app/data"}) {
+		t.Errorf("same folder with a trailing slash: plan = %+v", p)
+	}
+}
+
 func TestAddVolumesNamesAreUnique(t *testing.T) {
 	got := addVolumes("id", nil, []string{"/a/b", "/a-b"})
-	if got[0].Name != "clank-id-a-b" || got[1].Name != "clank-id-a-b-2" {
+	if got[0].Name != "clank-vol-id-a-b" || got[1].Name != "clank-vol-id-a-b-2" {
 		t.Errorf("volumes = %+v", got)
 	}
 }

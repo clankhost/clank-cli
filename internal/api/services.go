@@ -50,6 +50,7 @@ type Service struct {
 	CPULimit               float64        `json:"cpu_limit"`
 	MemoryLimitMB          int            `json:"memory_limit_mb"`
 	VolumeMounts           []VolumeMount  `json:"volume_mounts"`
+	Replicas               int            `json:"replicas"`
 	CurrentDeploymentID    *string        `json:"current_deployment_id"`
 	LatestDeploymentStatus *string        `json:"latest_deployment_status"`
 	AutoDeploy             bool           `json:"auto_deploy"`
