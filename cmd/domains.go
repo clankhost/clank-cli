@@ -11,6 +11,12 @@ import (
 var domainsCmd = &cobra.Command{
 	Use:   "domains",
 	Short: "Manage custom domains for a service",
+	Long: `Manage custom domains that are checked with a DNS TXT record.
+
+For an app on a server you connected, this is quicker and needs no TXT record.
+Point the domain's DNS at the server, then run:
+
+  clank endpoints create <service> --hostname app.example.com --primary`,
 }
 
 var domainsListCmd = &cobra.Command{
@@ -64,6 +70,12 @@ var domainsListCmd = &cobra.Command{
 var domainsAddCmd = &cobra.Command{
 	Use:     "add <service-id> <domain>",
 	Short:   "Add a custom domain to a service",
+	Long: `Add a custom domain that goes live after you add a DNS TXT record.
+
+For an app on a server you connected, this is quicker and needs no TXT record.
+Point the domain's DNS at the server, then run:
+
+  clank endpoints create <service> --hostname app.example.com --primary`,
 	Example: `  clank domains add abc123 app.example.com --primary`,
 	Args:    cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {

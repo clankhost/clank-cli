@@ -52,7 +52,7 @@ clank logs <service-id>
 | `clank logs <service-id>` | Stream runtime logs |
 | `clank env list/set/delete/reveal` | Manage environment variables |
 | `clank restart/stop/start` | Service lifecycle control |
-| `clank domains list/add/remove/recheck` | Custom domain management |
+| `clank domains list/add/remove/recheck` | Custom domains checked with a DNS TXT record (`clank endpoints create --hostname` needs none) |
 | `clank deployments list/info/events` | Deployment history |
 | `clank backups list/create/delete` | Backup management |
 | `clank endpoints <service-id>` | View service endpoints |

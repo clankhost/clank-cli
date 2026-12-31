@@ -119,7 +119,7 @@ clank env set <service> KEY=VALUE        # Add --secret for secrets, or -f .env 
 clank rollback <service>
 clank restart <service>
 clank exec <service> -- <command>
-clank domains add <service> example.com
+clank endpoints create <service> --hostname example.com --primary  # Point its DNS at the server first
 clank up <project> --dry-run             # Several services from one clank.toml
 ```
 
