@@ -8,10 +8,18 @@ import (
 
 // The skill is edited in .claude/skills/clank and copied here for embedding.
 func TestEmbeddedSkillMatchesSource(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("..", "..", "..", "..", ".claude", "skills", "clank", "SKILL.md"))
-	if os.IsNotExist(err) {
-		t.Skip("skill source is not in this checkout")
+	// In the public CLI repository these folders lie outside the checkout, where
+	// ~/.claude may hold an installed skill, so first make sure this is the full one.
+	root := filepath.Join("..", "..", "..", "..")
+	here, err := os.Stat("SKILL.md")
+	if err != nil {
+		t.Fatal(err)
 	}
+	inRepo, err := os.Stat(filepath.Join(root, "apps", "cli", "internal", "skill", "SKILL.md"))
+	if err != nil || !os.SameFile(here, inRepo) {
+		t.Skip("not in the full repository")
+	}
+	source, err := os.ReadFile(filepath.Join(root, ".claude", "skills", "clank", "SKILL.md"))
 	if err != nil {
 		t.Fatal(err)
 	}

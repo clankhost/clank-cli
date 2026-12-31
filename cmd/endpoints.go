@@ -14,7 +14,7 @@ import (
 var endpointsCmd = &cobra.Command{
 	Use:     "endpoints",
 	Aliases: []string{"ep"},
-	Short:   "Manage endpoints for a service",
+	Short:   "Manage a service's URLs, including your own domain",
 }
 
 var endpointsListCmd = &cobra.Command{

@@ -10,11 +10,11 @@ import (
 
 var domainsCmd = &cobra.Command{
 	Use:   "domains",
-	Short: "Manage custom domains for a service",
+	Short: "Manage custom domains that use a DNS TXT record",
 	Long: `Manage custom domains that are checked with a DNS TXT record.
 
-For an app on a server you connected, this is quicker and needs no TXT record.
-Point the domain's DNS at the server, then run:
+For an app on a server you connected, use "clank endpoints create" instead. It
+is quicker and needs no TXT record. Point the domain's DNS at the server, then:
 
   clank endpoints create <service> --hostname app.example.com --primary`,
 }
@@ -72,8 +72,8 @@ var domainsAddCmd = &cobra.Command{
 	Short:   "Add a custom domain to a service",
 	Long: `Add a custom domain that goes live after you add a DNS TXT record.
 
-For an app on a server you connected, this is quicker and needs no TXT record.
-Point the domain's DNS at the server, then run:
+For an app on a server you connected, use "clank endpoints create" instead. It
+is quicker and needs no TXT record. Point the domain's DNS at the server, then:
 
   clank endpoints create <service> --hostname app.example.com --primary`,
 	Example: `  clank domains add abc123 app.example.com --primary`,
